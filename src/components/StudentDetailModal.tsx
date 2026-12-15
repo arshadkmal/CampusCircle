@@ -1,0 +1,199 @@
+import { StudentPeer } from '../types';
+import { Avatar } from './Avatar';
+import { Modal } from './Modal';
+
+interface StudentDetailModalProps {
+  peer: StudentPeer | null;
+  onClose: () => void;
+  onSendRequest: (peerId: string) => void;
+  onAcceptRequest: (peerId: string) => void;
+  onCancelRequest: (peerId: string) => void;
+  onScheduleWithPeer: (peerName: string) => void;
+}
+
+export function StudentDetailModal({
+  peer,
+  onClose,
+  onSendRequest,
+  onAcceptRequest,
+  onCancelRequest,
+  onScheduleWithPeer,
+}: StudentDetailModalProps) {
+  if (!peer) return null;
+
+  return (
+    <Modal
+      open={Boolean(peer)}
+      onClose={onClose}
+      title={peer.name}
+      subtitle={`${peer.major} · ${peer.year} · ${peer.university}`}
+      size="lg"
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container cursor-pointer"
+          >
+            Close
+          </button>
+          {peer.connectionStatus === 'none' && (
+            <button
+              type="button"
+              onClick={() => onSendRequest(peer.id)}
+              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
+            >
+              Send Connection Request
+            </button>
+          )}
+          {peer.connectionStatus === 'sent' && (
+            <button
+              type="button"
+              onClick={() => onCancelRequest(peer.id)}
+              className="px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-error-container hover:text-light-on-error-container cursor-pointer"
+            >
+              Cancel Request
+            </button>
+          )}
+          {peer.connectionStatus === 'incoming' && (
+            <button
+              type="button"
+              onClick={() => onAcceptRequest(peer.id)}
+              className="px-gutter-md py-gutter-sm rounded bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-lg hover:opacity-95 cursor-pointer"
+            >
+              Accept Request
+            </button>
+          )}
+          {peer.connectionStatus === 'connected' && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onScheduleWithPeer(peer.name);
+              }}
+              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
+            >
+              Schedule 1:1 Session
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-gutter-lg">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-md">
+            <Avatar name={peer.name} src={peer.avatarUrl} sizeClass="w-16 h-16" />
+            <div>
+              <div className="flex flex-wrap items-center gap-gutter-sm">
+                <span className="font-mono text-label-md text-light-tertiary dark:text-dark-tertiary tabular-nums">
+                  {peer.matchScore}% match
+                </span>
+                <span aria-hidden="true" className="text-light-outline">·</span>
+                <span className="font-mono text-label-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                  {peer.rating.toFixed(1)} rating
+                </span>
+                <span aria-hidden="true" className="text-light-outline">·</span>
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  {peer.sessionsCompleted} sessions completed
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">
+                Status:{' '}
+                <strong className="font-semibold text-light-on-surface dark:text-dark-on-surface">
+                  {peer.connectionStatus === 'connected'
+                    ? 'Connected peer'
+                    : peer.connectionStatus === 'sent'
+                    ? 'Request sent'
+                    : peer.connectionStatus === 'incoming'
+                    ? 'Sent you a request'
+                    : 'Not connected yet'}
+                </strong>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+          <p className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant mb-1">
+            Why you match
+          </p>
+          <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+            {peer.matchReasonLead}
+            <strong className="font-semibold">{peer.matchHighlightA}</strong>
+            {peer.matchReasonMid}
+            <strong className="font-semibold">{peer.matchHighlightB}</strong>.
+          </p>
+        </div>
+
+        <div>
+          <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-1">
+            About
+          </h3>
+          <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            {peer.bio}
+          </p>
+        </div>
+
+        {peer.incomingNote && peer.connectionStatus === 'incoming' && (
+          <div className="p-gutter-md rounded bg-light-primary-container/40 dark:bg-dark-primary-container/25 border border-light-primary/25 dark:border-dark-primary/30">
+            <p className="font-label text-label-md text-light-primary dark:text-dark-primary mb-1">
+              Note from {peer.name}
+            </p>
+            <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+              “{peer.incomingNote}”
+            </p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+          <div className="p-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
+            <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
+              Can Teach
+            </h4>
+            <ul className="flex flex-col gap-gutter-xs">
+              {peer.teaches.map((skill) => (
+                <li
+                  key={skill.name}
+                  className="flex items-center justify-between font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+                >
+                  <span>{skill.name}</span>
+                  <span className="font-label text-label-md text-light-tertiary dark:text-dark-tertiary">
+                    {skill.level}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="p-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
+            <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
+              Wants to Learn
+            </h4>
+            <ul className="flex flex-col gap-gutter-xs">
+              {peer.wants.map((skill) => (
+                <li
+                  key={skill.name}
+                  className="flex items-center justify-between font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+                >
+                  <span>{skill.name}</span>
+                  <span className="font-label text-label-md text-light-secondary dark:text-dark-secondary">
+                    {skill.level}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-1">
+            Campus Availability
+          </h4>
+          <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            {peer.availability.join(' · ')}
+          </p>
+        </div>
+      </div>
+    </Modal>
+  );
+}

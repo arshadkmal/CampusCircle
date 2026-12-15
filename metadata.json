@@ -1,0 +1,6 @@
+{
+  "name": "CampusCircle",
+  "description": "Peer-to-peer student skill exchange, Skill Circles, and collaborative learning dashboard for university campuses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
