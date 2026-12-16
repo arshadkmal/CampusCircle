@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
 import { isValidMongoUri, maskMongoUri } from '../config/database';
+import { assertProductionConfig } from '../config/env';
 import {
   buildConnectionPairKey,
   ConnectionModel,
@@ -21,6 +22,7 @@ import {
 } from '../services/matching.service';
 import { computeProfileCompletion } from '../services/profile.service';
 import { computeMilestonePercent } from '../services/progress.service';
+import { parseTimeToMinutes, validateSessionSchedule } from '../services/session.service';
 import {
   createCircleSchema,
   createFeedbackSchema,
@@ -320,3 +322,64 @@ test('progress milestone percentage and profile completion calculate accurately'
   );
   assert.equal(completion.percent, 100);
 });
+
+test('assertProductionConfig rejects missing or weak JWT_SECRET in production only', () => {
+  assert.doesNotThrow(() =>
+    assertProductionConfig({
+      isProduction: false,
+      hasConfiguredJwtSecret: false,
+      jwtSecret: 'ephemeral',
+    }),
+  );
+
+  assert.throws(
+    () =>
+      assertProductionConfig({
+        isProduction: true,
+        hasConfiguredJwtSecret: false,
+        jwtSecret: '',
+      }),
+    /JWT_SECRET environment variable is required/i,
+  );
+
+  assert.throws(
+    () =>
+      assertProductionConfig({
+        isProduction: true,
+        hasConfiguredJwtSecret: true,
+        jwtSecret: 'too-short-secret',
+      }),
+    /at least 32 characters/i,
+  );
+
+  assert.doesNotThrow(() =>
+    assertProductionConfig({
+      isProduction: true,
+      hasConfiguredJwtSecret: true,
+      jwtSecret: 'a-very-strong-production-secret-at-least-32-chars',
+    }),
+  );
+});
+
+test('parseTimeToMinutes and validateSessionSchedule enforce valid formats, ordering, and non-past dates', () => {
+  assert.equal(parseTimeToMinutes('09:30'), 570);
+  assert.equal(parseTimeToMinutes('16:45'), 1005);
+  assert.equal(parseTimeToMinutes('4:00 PM'), 960);
+  assert.equal(parseTimeToMinutes('12:00 AM'), 0);
+  assert.equal(parseTimeToMinutes('25:99'), null);
+
+  const now = new Date('2026-06-15T10:00:00.000Z');
+  const valid = validateSessionSchedule('2026-06-20', '14:00', '15:30', now);
+  assert.equal(valid.computedDurationHours, 1.5);
+
+  assert.throws(
+    () => validateSessionSchedule('2026-06-20', '16:00', '15:00', now),
+    /End time must be strictly after start time/i,
+  );
+
+  assert.throws(
+    () => validateSessionSchedule('2026-06-10', '14:00', '15:00', now),
+    /past/i,
+  );
+});
+

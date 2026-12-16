@@ -1,82 +1,152 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/StateViews';
+import { ApiError } from '../services/api';
 import { FeedbackEntry, LearningSession } from '../types';
 import { validateFeedbackForm, ValidationErrors } from '../utils/campusLogic';
 
+export interface FeedbackSubmissionPayload {
+  sessionId: string;
+  toUserId?: string;
+  sessionTitle: string;
+  partnerName: string;
+  rating: number;
+  comment: string;
+}
+
 interface FeedbackViewProps {
+  currentUserId?: string;
   entries: FeedbackEntry[];
   avgPeerRating: number;
   sessions: LearningSession[];
-  preselectedSessionTitle?: string;
+  preselectedSessionId?: string;
   onClearPreselectedSession: () => void;
-  onSubmitFeedback: (payload: {
-    sessionTitle: string;
-    partnerName: string;
-    rating: number;
-    comment: string;
-  }) => void;
+  onSubmitFeedback: (payload: FeedbackSubmissionPayload) => Promise<void> | void;
 }
 
 export function FeedbackView({
+  currentUserId,
   entries,
   avgPeerRating,
   sessions,
-  preselectedSessionTitle,
+  preselectedSessionId,
   onClearPreselectedSession,
   onSubmitFeedback,
 }: FeedbackViewProps) {
   const [tab, setTab] = useState<'received' | 'given'>('received');
   const [modalOpen, setModalOpen] = useState(false);
 
-  const completedSessions = sessions.filter((s) => s.status === 'Completed');
-  const pendingReviewSessions = completedSessions.filter((s) => !s.feedbackSubmitted);
-
-  const [selectedSessionTitle, setSelectedSessionTitle] = useState(
-    pendingReviewSessions[0]?.title ?? completedSessions[0]?.title ?? '',
+  const completedSessions = useMemo(
+    () => sessions.filter((s) => s.status === 'Completed'),
+    [sessions],
   );
+  const pendingReviewSessions = useMemo(
+    () => completedSessions.filter((s) => !s.feedbackSubmitted),
+    [completedSessions],
+  );
+
+  const [selectedSessionId, setSelectedSessionId] = useState(
+    pendingReviewSessions[0]?.id ?? completedSessions[0]?.id ?? '',
+  );
+  const [selectedRecipientId, setSelectedRecipientId] = useState('');
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [apiError, setApiError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const selectedSession = useMemo(
+    () => completedSessions.find((s) => s.id === selectedSessionId) ?? null,
+    [completedSessions, selectedSessionId],
+  );
+
+  const eligibleRecipients = useMemo(() => {
+    if (!selectedSession?.participants) return [];
+    return selectedSession.participants.filter((p) => p.id && p.id !== currentUserId);
+  }, [selectedSession, currentUserId]);
 
   useEffect(() => {
-    if (preselectedSessionTitle) {
-      setSelectedSessionTitle(preselectedSessionTitle);
+    if (eligibleRecipients.length > 0) {
+      if (!eligibleRecipients.some((r) => r.id === selectedRecipientId)) {
+        setSelectedRecipientId(eligibleRecipients[0].id);
+      }
+    } else {
+      setSelectedRecipientId('');
+    }
+  }, [eligibleRecipients, selectedRecipientId]);
+
+  useEffect(() => {
+    if (preselectedSessionId) {
+      const target =
+        completedSessions.find((s) => s.id === preselectedSessionId) ??
+        completedSessions.find((s) => s.title === preselectedSessionId);
+      if (target) {
+        setSelectedSessionId(target.id);
+      }
+      setRating(5);
+      setComment('');
+      setErrors({});
+      setApiError('');
       setModalOpen(true);
       onClearPreselectedSession();
     }
-  }, [preselectedSessionTitle, onClearPreselectedSession]);
+  }, [preselectedSessionId, completedSessions, onClearPreselectedSession]);
 
-  const openModalForSession = (title?: string) => {
-    setSelectedSessionTitle(
-      title ?? pendingReviewSessions[0]?.title ?? completedSessions[0]?.title ?? '',
-    );
+  const openModalForSession = (sessionId?: string) => {
+    const nextId =
+      sessionId ?? pendingReviewSessions[0]?.id ?? completedSessions[0]?.id ?? '';
+    setSelectedSessionId(nextId);
     setRating(5);
     setComment('');
     setErrors({});
+    setApiError('');
     setModalOpen(true);
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setApiError('');
+
     const validation = validateFeedbackForm({
-      sessionTitle: selectedSessionTitle,
+      sessionTitle: selectedSession?.title ?? '',
       rating,
       comment,
     });
+    if (!selectedSession) {
+      validation.sessionTitle = 'Select a completed learning session first.';
+    }
+    if (eligibleRecipients.length > 0 && !selectedRecipientId) {
+      validation.recipient = 'Select a peer participant to review.';
+    }
     if (Object.keys(validation).length > 0) {
       setErrors(validation);
       return;
     }
 
-    const matchedSession = sessions.find((s) => s.title === selectedSessionTitle);
-    onSubmitFeedback({
-      sessionTitle: selectedSessionTitle,
-      partnerName: matchedSession?.partnerOrCircle ?? 'Campus Peer',
-      rating,
-      comment: comment.trim(),
-    });
-    setModalOpen(false);
+    const recipient = eligibleRecipients.find((r) => r.id === selectedRecipientId);
+    setErrors({});
+    setSubmitting(true);
+    try {
+      await onSubmitFeedback({
+        sessionId: selectedSession!.id,
+        toUserId: recipient?.id,
+        sessionTitle: selectedSession!.title,
+        partnerName: recipient?.name ?? selectedSession!.partnerOrCircle ?? 'Campus Peer',
+        rating,
+        comment: comment.trim(),
+      });
+      setModalOpen(false);
+    } catch (err) {
+      setApiError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unable to submit feedback.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const received = entries.filter((e) => e.direction === 'received');
@@ -98,7 +168,8 @@ export function FeedbackView({
         <button
           type="button"
           onClick={() => openModalForSession()}
-          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer self-start sm:self-auto whitespace-nowrap"
+          disabled={completedSessions.length === 0}
+          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer self-start sm:self-auto whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
             rate_review
@@ -115,10 +186,10 @@ export function FeedbackView({
           </p>
           <div className="flex items-baseline gap-gutter-sm">
             <span className="font-mono text-display-md text-light-tertiary dark:text-dark-tertiary tabular-nums">
-              {avgPeerRating.toFixed(1)}
+              {avgPeerRating > 0 ? avgPeerRating.toFixed(1) : '—'}
             </span>
             <span className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              / 5.0 · {received.length} reviews received
+              / 5.0 · {received.length} review{received.length === 1 ? '' : 's'} received
             </span>
           </div>
         </div>
@@ -129,7 +200,9 @@ export function FeedbackView({
           </h2>
           {pendingReviewSessions.length === 0 ? (
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              You have submitted feedback for all completed sessions.
+              {completedSessions.length === 0
+                ? 'Complete a learning session first to unlock peer feedback.'
+                : 'You have submitted feedback for all completed sessions.'}
             </p>
           ) : (
             <div className="flex flex-col gap-gutter-sm">
@@ -148,7 +221,7 @@ export function FeedbackView({
                   </div>
                   <button
                     type="button"
-                    onClick={() => openModalForSession(sess.title)}
+                    onClick={() => openModalForSession(sess.id)}
                     className="px-gutter-md py-1.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-95 cursor-pointer shrink-0 self-start sm:self-auto"
                   >
                     Write Review
@@ -191,8 +264,8 @@ export function FeedbackView({
           icon="rate_review"
           title="No feedback entries yet"
           description="Complete a learning session and exchange structured peer feedback."
-          actionLabel="Give Peer Feedback"
-          onAction={() => openModalForSession()}
+          actionLabel={completedSessions.length > 0 ? 'Give Peer Feedback' : undefined}
+          onAction={completedSessions.length > 0 ? () => openModalForSession() : undefined}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
@@ -246,14 +319,24 @@ export function FeedbackView({
             <button
               type="submit"
               form="feedback-form"
-              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
+              disabled={submitting || completedSessions.length === 0}
+              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer disabled:opacity-60"
             >
-              Submit Feedback
+              {submitting ? 'Submitting…' : 'Submit Feedback'}
             </button>
           </>
         }
       >
         <form id="feedback-form" onSubmit={handleSubmit} className="flex flex-col gap-gutter-md" noValidate>
+          {apiError && (
+            <div
+              role="alert"
+              className="p-gutter-sm rounded bg-light-error-container/60 dark:bg-dark-error-container/40 border border-light-error/30 text-light-error dark:text-dark-error font-body text-body-sm"
+            >
+              {apiError}
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="feedback-session"
@@ -263,15 +346,19 @@ export function FeedbackView({
             </label>
             <select
               id="feedback-session"
-              value={selectedSessionTitle}
-              onChange={(e) => setSelectedSessionTitle(e.target.value)}
+              value={selectedSessionId}
+              onChange={(e) => setSelectedSessionId(e.target.value)}
               className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
             >
-              {completedSessions.map((s) => (
-                <option key={s.id} value={s.title}>
-                  {s.title} ({s.partnerOrCircle})
-                </option>
-              ))}
+              {completedSessions.length === 0 ? (
+                <option value="">No completed sessions yet</option>
+              ) : (
+                completedSessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title} ({s.partnerOrCircle})
+                  </option>
+                ))
+              )}
             </select>
             {errors.sessionTitle && (
               <p role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error mt-1">
@@ -279,6 +366,35 @@ export function FeedbackView({
               </p>
             )}
           </div>
+
+          {eligibleRecipients.length > 0 && (
+            <div>
+              <label
+                htmlFor="feedback-recipient"
+                className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
+              >
+                Peer to Review
+              </label>
+              <select
+                id="feedback-recipient"
+                value={selectedRecipientId}
+                onChange={(e) => setSelectedRecipientId(e.target.value)}
+                className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+              >
+                {eligibleRecipients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                    {p.course ? ` (${p.course})` : ''}
+                  </option>
+                ))}
+              </select>
+              {errors.recipient && (
+                <p role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error mt-1">
+                  {errors.recipient}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <span className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1">
@@ -315,7 +431,7 @@ export function FeedbackView({
               htmlFor="feedback-comment"
               className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
             >
-              Feedback Note
+              Feedback Note (min 10 characters)
             </label>
             <textarea
               id="feedback-comment"

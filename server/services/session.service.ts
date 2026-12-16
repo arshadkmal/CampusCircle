@@ -20,15 +20,143 @@ export interface CreateSessionInput {
   location: string;
 }
 
+/**
+ * Parses either 24-hour ("16:00", "9:30") or 12-hour ("4:00 PM", "09:30 AM") time strings
+ * into minutes since midnight [0..1439].
+ */
+export function parseTimeToMinutes(raw: string): number | null {
+  const trimmed = raw.trim();
+  const match12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(trimmed);
+  if (match12) {
+    let hours = Number(match12[1]);
+    const minutes = Number(match12[2]);
+    const period = match12[3].toUpperCase();
+    if (hours < 1 || hours > 12 || minutes < 0 || minutes > 59) return null;
+    if (period === 'AM') {
+      hours = hours === 12 ? 0 : hours;
+    } else {
+      hours = hours === 12 ? 12 : hours + 12;
+    }
+    return hours * 60 + minutes;
+  }
+
+  const match24 = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
+  if (match24) {
+    const hours = Number(match24[1]);
+    const minutes = Number(match24[2]);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+    return hours * 60 + minutes;
+  }
+
+  return null;
+}
+
+export function validateSessionSchedule(
+  scheduledDateRaw: string,
+  startTimeRaw: string,
+  endTimeRaw: string,
+  now = new Date(),
+): {
+  scheduledDate: Date;
+  startMinutes: number;
+  endMinutes: number;
+  computedDurationHours: number;
+} {
+  const parsedDate = new Date(scheduledDateRaw);
+  if (Number.isNaN(parsedDate.getTime())) {
+    throw new AppError(400, 'Provide a valid session date.', 'INVALID_DATE');
+  }
+
+  const startMinutes = parseTimeToMinutes(startTimeRaw);
+  const endMinutes = parseTimeToMinutes(endTimeRaw);
+  if (startMinutes === null || endMinutes === null) {
+    throw new AppError(
+      400,
+      'Start and end times must use HH:MM (24-hour) or HH:MM AM/PM format.',
+      'INVALID_TIME_FORMAT',
+    );
+  }
+
+  if (endMinutes <= startMinutes) {
+    throw new AppError(
+      400,
+      'End time must be strictly after start time.',
+      'INVALID_TIME_RANGE',
+    );
+  }
+
+  // Construct start timestamp using the scheduled calendar day (UTC date components) + startTime
+  const year = parsedDate.getUTCFullYear();
+  const month = parsedDate.getUTCMonth();
+  const day = parsedDate.getUTCDate();
+  const sessionStartUtc = new Date(
+    Date.UTC(year, month, day, Math.floor(startMinutes / 60), startMinutes % 60, 0, 0),
+  );
+
+  // Reject clearly past dates (allow same-day scheduling if time hasn't passed in UTC-12..UTC+14
+  // or strictly enforce date >= today when date-only string is given)
+  const todayStartUtc = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0),
+  );
+  const scheduledDayStartUtc = new Date(Date.UTC(year, month, day, 0, 0, 0, 0));
+
+  if (scheduledDayStartUtc.getTime() < todayStartUtc.getTime()) {
+    throw new AppError(
+      400,
+      'Learning sessions cannot be scheduled on a past date.',
+      'PAST_DATE',
+    );
+  }
+
+  if (
+    scheduledDayStartUtc.getTime() === todayStartUtc.getTime() &&
+    sessionStartUtc.getTime() < now.getTime() - 5 * 60 * 1000
+  ) {
+    throw new AppError(
+      400,
+      'Learning session start time must be in the future.',
+      'PAST_DATE',
+    );
+  }
+
+  const computedDurationHours = Math.round(((endMinutes - startMinutes) / 60) * 100) / 100;
+  return {
+    scheduledDate: scheduledDayStartUtc,
+    startMinutes,
+    endMinutes,
+    computedDurationHours,
+  };
+}
+
 function serializeSession(
   session: ISession,
   profileMap: Map<string, PublicProfileSummary>,
 ) {
+  const circleObj =
+    session.circle && typeof session.circle === 'object' && '_id' in session.circle
+      ? (session.circle as unknown as {
+          _id: mongoose.Types.ObjectId;
+          title?: string;
+          targetSkill?: string;
+          circleStatus?: string;
+          location?: string;
+        })
+      : null;
+
   return {
     id: session._id.toString(),
     sessionType: session.sessionType,
-    circle: session.circle ?? null,
-    connection: session.connection ?? null,
+    circleId: circleObj ? circleObj._id.toString() : session.circle ? session.circle.toString() : null,
+    circle: circleObj
+      ? {
+          id: circleObj._id.toString(),
+          title: circleObj.title ?? '',
+          targetSkill: circleObj.targetSkill ?? '',
+          circleStatus: circleObj.circleStatus ?? '',
+          location: circleObj.location ?? '',
+        }
+      : null,
+    connectionId: session.connection ? session.connection.toString() : null,
     organizer: profileMap.get(session.organizer.toString()) ?? { id: session.organizer.toString() },
     topic: session.topic,
     agenda: session.agenda,
@@ -59,6 +187,8 @@ function serializeSession(
 }
 
 export async function createLearningSession(organizerId: string, input: CreateSessionInput) {
+  const schedule = validateSessionSchedule(input.scheduledDate, input.startTime, input.endTime);
+
   let participants: mongoose.Types.ObjectId[] = [];
   let connectionObjectId: mongoose.Types.ObjectId | undefined;
   let circleObjectId: mongoose.Types.ObjectId | undefined;
@@ -108,17 +238,46 @@ export async function createLearningSession(organizerId: string, input: CreateSe
         'CIRCLE_COMPLETED',
       );
     }
-    if (circle.members.length < 2) {
+    const minRequired = Math.max(3, circle.minMembers || 3);
+    if (circle.circleStatus !== 'active' || circle.members.length < minRequired) {
       throw new AppError(
         400,
-        'At least 2 confirmed circle members are required to schedule a session.',
-        'INSUFFICIENT_MEMBERS',
+        `Skill Circle must be active with at least ${minRequired} confirmed members before scheduling sessions.`,
+        'CIRCLE_NOT_ACTIVE',
       );
     }
 
     circleObjectId = circle._id as mongoose.Types.ObjectId;
     participants = circle.members.map((m) => m.user);
   }
+
+  // Overlap conflict prevention across all participants on the same calendar date
+  const dayStart = schedule.scheduledDate;
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const existingSameDay = await SessionModel.find({
+    participants: { $in: participants },
+    status: { $in: ['scheduled', 'confirmed'] },
+    scheduledDate: { $gte: dayStart, $lte: dayEnd },
+  }).lean();
+
+  for (const existing of existingSameDay) {
+    const exStart = parseTimeToMinutes(existing.startTime);
+    const exEnd = parseTimeToMinutes(existing.endTime);
+    if (exStart !== null && exEnd !== null) {
+      if (schedule.startMinutes < exEnd && exStart < schedule.endMinutes) {
+        throw new AppError(
+          409,
+          `Schedule conflict: a participant already has an overlapping session ("${existing.topic}" from ${existing.startTime} to ${existing.endTime}).`,
+          'SESSION_CONFLICT',
+        );
+      }
+    }
+  }
+
+  const finalDuration =
+    Number.isFinite(input.durationHours) && input.durationHours >= 0.25 && input.durationHours <= 6
+      ? input.durationHours
+      : Math.min(6, Math.max(0.25, schedule.computedDurationHours));
 
   const created = await SessionModel.create({
     sessionType: input.sessionType,
@@ -127,10 +286,10 @@ export async function createLearningSession(organizerId: string, input: CreateSe
     organizer: organizerId,
     topic: input.topic.trim(),
     agenda: input.agenda?.trim() ?? '',
-    scheduledDate: new Date(input.scheduledDate),
+    scheduledDate: schedule.scheduledDate,
     startTime: input.startTime.trim(),
     endTime: input.endTime.trim(),
-    durationHours: input.durationHours,
+    durationHours: finalDuration,
     location: input.location.trim(),
     participants,
     status: 'scheduled',
@@ -188,37 +347,54 @@ export async function updateSessionStatus(
   nextStatus: 'confirmed' | 'completed' | 'cancelled',
   completionSummary?: string,
 ) {
-  const session = await SessionModel.findById(sessionId);
-  if (!session) {
+  const existing = await SessionModel.findById(sessionId);
+  if (!existing) {
     throw new AppError(404, 'Learning session not found.', 'NOT_FOUND');
   }
 
-  const isParticipant = session.participants.some((p) => p.toString() === userId);
+  const isParticipant = existing.participants.some((p) => p.toString() === userId);
   if (!isParticipant) {
     throw new AppError(403, 'Only session participants can update session status.', 'FORBIDDEN');
   }
 
-  if (session.status === 'completed' || session.status === 'cancelled') {
+  if (existing.status === 'completed' || existing.status === 'cancelled') {
     throw new AppError(
       400,
-      `Session is already ${session.status} and cannot be changed to ${nextStatus}.`,
+      `Session is already ${existing.status} and cannot be changed to ${nextStatus}.`,
       'INVALID_STATUS_TRANSITION',
     );
   }
 
-  const wasCompleted = (session.status as SessionStatus) === 'completed';
-  session.status = nextStatus;
+  const updateFields: Record<string, unknown> = { status: nextStatus };
   if (nextStatus === 'completed') {
-    session.progress.completedAt = new Date();
+    updateFields['progress.completedAt'] = new Date();
     if (completionSummary?.trim()) {
-      session.progress.completionSummary = completionSummary.trim();
+      updateFields['progress.completionSummary'] = completionSummary.trim();
     }
   }
-  await session.save();
 
-  if (nextStatus === 'completed' && !wasCompleted) {
+  // Atomic state transition prevents double-incrementing sessionsCompleted under concurrent requests
+  const updated = await SessionModel.findOneAndUpdate(
+    {
+      _id: sessionId,
+      participants: userId,
+      status: { $in: ['scheduled', 'confirmed'] },
+    },
+    { $set: updateFields },
+    { returnDocument: 'after' },
+  );
+
+  if (!updated) {
+    throw new AppError(
+      409,
+      'Session status was already updated by another participant.',
+      'INVALID_STATUS_TRANSITION',
+    );
+  }
+
+  if (nextStatus === 'completed') {
     await ProfileModel.updateMany(
-      { user: { $in: session.participants } },
+      { user: { $in: updated.participants } },
       { $inc: { sessionsCompleted: 1 } },
     );
   }

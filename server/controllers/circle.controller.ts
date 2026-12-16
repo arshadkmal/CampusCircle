@@ -52,6 +52,11 @@ export const respondInvitation = asyncHandler(async (req: Request, res: Response
   res.status(200).json({ success: true, data: result });
 });
 
+export const joinCircle = asyncHandler(async (req: Request, res: Response) => {
+  const circle = await circleService.joinPublicSkillCircle(String(req.params.id), req.user!.id);
+  res.status(200).json({ success: true, data: { circle } });
+});
+
 export const leaveCircle = asyncHandler(async (req: Request, res: Response) => {
   const result = await circleService.leaveSkillCircle(String(req.params.id), req.user!.id);
   res.status(200).json({ success: true, data: result });

@@ -118,15 +118,17 @@ export async function listSkillCircles(
 
   const circles = await SkillCircleModel.find(query).sort({ updatedAt: -1 });
   const profileMap = await loadPublicProfileMap(
-    circles.flatMap((c) => [c.owner, ...c.members.map((m) => m.user)]),
+    circles.flatMap((c) => [
+      c.owner,
+      ...c.members.map((m) => m.user),
+      ...c.invitations.filter((i) => i.status === 'pending').flatMap((i) => [i.user, i.invitedBy]),
+    ]),
   );
 
   return circles.map((circle) => {
     const member = isConfirmedMember(circle, userId);
     const pendingInvite = hasPendingInvitation(circle, userId);
-    const pendingInvitationsCount = circle.invitations.filter(
-      (inv) => inv.status === 'pending',
-    ).length;
+    const pendingInvitations = circle.invitations.filter((inv) => inv.status === 'pending');
 
     return {
       id: circle._id.toString(),
@@ -143,7 +145,7 @@ export async function listSkillCircles(
       minMembers: circle.minMembers,
       maxMembers: circle.maxMembers,
       confirmedCount: circle.members.length,
-      pendingInvitationsCount,
+      pendingInvitationsCount: pendingInvitations.length,
       isMember: member,
       hasPendingInvitation: pendingInvite,
       owner: profileMap.get(circle.owner.toString()) ?? { id: circle.owner.toString() },
@@ -152,6 +154,18 @@ export async function listSkillCircles(
         role: m.role,
         joinedAt: m.joinedAt,
       })),
+      ...(member
+        ? {
+            invitations: pendingInvitations.map((inv) => ({
+              user: profileMap.get(inv.user.toString()) ?? { id: inv.user.toString() },
+              invitedBy: profileMap.get(inv.invitedBy.toString()) ?? {
+                id: inv.invitedBy.toString(),
+              },
+              status: inv.status,
+              invitedAt: inv.invitedAt,
+            })),
+          }
+        : {}),
       createdAt: circle.createdAt,
       updatedAt: circle.updatedAt,
     };
@@ -197,6 +211,7 @@ export async function getSkillCircleDetails(circleId: string, userId: string) {
     minMembers: circle.minMembers,
     maxMembers: circle.maxMembers,
     confirmedCount: circle.members.length,
+    pendingInvitationsCount: circle.invitations.filter((i) => i.status === 'pending').length,
     isMember: member,
     hasPendingInvitation: pendingInvite,
     owner: profileMap.get(circle.owner.toString()) ?? { id: circle.owner.toString() },
@@ -216,7 +231,6 @@ export async function getSkillCircleDetails(circleId: string, userId: string) {
 
   return {
     ...base,
-    pendingInvitationsCount: circle.invitations.filter((i) => i.status === 'pending').length,
     invitations: circle.invitations.map((inv) => ({
       user: profileMap.get(inv.user.toString()) ?? { id: inv.user.toString() },
       invitedBy: profileMap.get(inv.invitedBy.toString()) ?? { id: inv.invitedBy.toString() },
@@ -283,68 +297,197 @@ export async function inviteStudentToCircle(
   return getSkillCircleDetails(circleId, inviterId);
 }
 
+/**
+ * Concurrency-safe invitation response using MongoDB conditional atomic updates.
+ * Guarantees confirmed members can NEVER exceed maxMembers (<= 6) even under parallel accepts.
+ */
 export async function respondToCircleInvitation(
   circleId: string,
   actingUserId: string,
   decision: 'accepted' | 'declined',
 ) {
-  const circle = await SkillCircleModel.findById(circleId);
-  if (!circle) {
-    throw new AppError(404, 'Skill Circle not found.', 'NOT_FOUND');
-  }
-
-  const invitation = circle.invitations.find(
-    (inv) => inv.user.toString() === actingUserId && inv.status === 'pending',
-  );
-  if (!invitation) {
-    throw new AppError(
-      404,
-      'No pending invitation found for your account in this circle.',
-      'INVITATION_NOT_FOUND',
-    );
-  }
-
-  if (circle.circleStatus === 'completed') {
-    throw new AppError(400, 'This Skill Circle has already been completed.', 'CIRCLE_COMPLETED');
-  }
+  const userObjId = new mongoose.Types.ObjectId(actingUserId);
+  const now = new Date();
 
   if (decision === 'declined') {
-    invitation.status = 'declined';
-    invitation.respondedAt = new Date();
-    await circle.save();
+    const updated = await SkillCircleModel.findOneAndUpdate(
+      {
+        _id: circleId,
+        circleStatus: { $ne: 'completed' },
+        invitations: { $elemMatch: { user: userObjId, status: 'pending' } },
+      },
+      {
+        $set: {
+          'invitations.$.status': 'declined',
+          'invitations.$.respondedAt': now,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+
+    if (!updated) {
+      const existing = await SkillCircleModel.findById(circleId);
+      if (!existing) throw new AppError(404, 'Skill Circle not found.', 'NOT_FOUND');
+      if (existing.circleStatus === 'completed') {
+        throw new AppError(400, 'This Skill Circle has already been completed.', 'CIRCLE_COMPLETED');
+      }
+      throw new AppError(
+        404,
+        'No pending invitation found for your account in this circle.',
+        'INVITATION_NOT_FOUND',
+      );
+    }
+
     return {
-      circleId: circle._id.toString(),
+      circleId: updated._id.toString(),
       decision: 'declined',
-      circleStatus: circle.circleStatus,
-      confirmedCount: circle.members.length,
+      circleStatus: updated.circleStatus,
+      confirmedCount: updated.members.length,
     };
   }
 
-  if (circle.members.length >= circle.maxMembers) {
-    throw new AppError(
-      409,
-      `Cannot join: this Skill Circle is already full (${circle.maxMembers}/${circle.maxMembers} confirmed members).`,
-      'CIRCLE_FULL',
+  // Atomic capacity-guarded acceptance: single document lock in MongoDB guarantees <= maxMembers
+  const acceptedCircle = await SkillCircleModel.findOneAndUpdate(
+    {
+      _id: circleId,
+      circleStatus: { $ne: 'completed' },
+      'members.user': { $ne: userObjId },
+      invitations: { $elemMatch: { user: userObjId, status: 'pending' } },
+      $expr: { $lt: [{ $size: '$members' }, '$maxMembers'] },
+    },
+    {
+      $set: {
+        'invitations.$.status': 'accepted',
+        'invitations.$.respondedAt': now,
+      },
+      $push: {
+        members: {
+          user: userObjId,
+          role: 'member',
+          joinedAt: now,
+        },
+      },
+    },
+    { returnDocument: 'after' },
+  );
+
+  if (!acceptedCircle) {
+    const existing = await SkillCircleModel.findById(circleId);
+    if (!existing) throw new AppError(404, 'Skill Circle not found.', 'NOT_FOUND');
+    if (existing.circleStatus === 'completed') {
+      throw new AppError(400, 'This Skill Circle has already been completed.', 'CIRCLE_COMPLETED');
+    }
+    if (isConfirmedMember(existing, actingUserId)) {
+      throw new AppError(409, 'You are already a confirmed member of this circle.', 'ALREADY_MEMBER');
+    }
+    if (!hasPendingInvitation(existing, actingUserId)) {
+      throw new AppError(
+        404,
+        'No pending invitation found for your account in this circle.',
+        'INVITATION_NOT_FOUND',
+      );
+    }
+    if (existing.members.length >= existing.maxMembers) {
+      throw new AppError(
+        409,
+        `Cannot join: this Skill Circle is already full (${existing.maxMembers}/${existing.maxMembers} confirmed members).`,
+        'CIRCLE_FULL',
+      );
+    }
+    throw new AppError(409, 'Could not accept invitation due to concurrent update.', 'CONFLICT');
+  }
+
+  // Atomically activate circle once confirmed members reach minMembers (3+)
+  if (
+    acceptedCircle.circleStatus === 'forming' &&
+    acceptedCircle.members.length >= acceptedCircle.minMembers
+  ) {
+    await SkillCircleModel.findOneAndUpdate(
+      {
+        _id: circleId,
+        circleStatus: 'forming',
+        $expr: { $gte: [{ $size: '$members' }, '$minMembers'] },
+      },
+      { $set: { circleStatus: 'active' } },
     );
   }
 
-  invitation.status = 'accepted';
-  invitation.respondedAt = new Date();
+  return getSkillCircleDetails(circleId, actingUserId);
+}
 
-  if (!isConfirmedMember(circle, actingUserId)) {
-    circle.members.push({
-      user: new mongoose.Types.ObjectId(actingUserId),
-      role: 'member',
-      joinedAt: new Date(),
-    });
+/**
+ * Concurrency-safe direct join for non-private (open) Skill Circles.
+ * Private circles strictly require an explicit invitation.
+ */
+export async function joinPublicSkillCircle(circleId: string, actingUserId: string) {
+  const userObjId = new mongoose.Types.ObjectId(actingUserId);
+  const now = new Date();
+
+  const joinedCircle = await SkillCircleModel.findOneAndUpdate(
+    {
+      _id: circleId,
+      isPrivate: false,
+      circleStatus: { $ne: 'completed' },
+      'members.user': { $ne: userObjId },
+      $expr: { $lt: [{ $size: '$members' }, '$maxMembers'] },
+    },
+    {
+      $push: {
+        members: {
+          user: userObjId,
+          role: 'member',
+          joinedAt: now,
+        },
+      },
+    },
+    { returnDocument: 'after' },
+  );
+
+  if (!joinedCircle) {
+    const existing = await SkillCircleModel.findById(circleId);
+    if (!existing) throw new AppError(404, 'Skill Circle not found.', 'NOT_FOUND');
+    if (existing.isPrivate) {
+      throw new AppError(
+        403,
+        'This Skill Circle is private. Ask a confirmed member to send you an invitation.',
+        'INVITATION_REQUIRED',
+      );
+    }
+    if (existing.circleStatus === 'completed') {
+      throw new AppError(400, 'Cannot join a completed Skill Circle.', 'CIRCLE_COMPLETED');
+    }
+    if (isConfirmedMember(existing, actingUserId)) {
+      throw new AppError(409, 'You are already a confirmed member of this circle.', 'ALREADY_MEMBER');
+    }
+    if (existing.members.length >= existing.maxMembers) {
+      throw new AppError(
+        409,
+        `Cannot join: this Skill Circle is already full (${existing.maxMembers}/${existing.maxMembers} confirmed members).`,
+        'CIRCLE_FULL',
+      );
+    }
+    throw new AppError(409, 'Could not join Skill Circle due to concurrent update.', 'CONFLICT');
   }
 
-  circle.circleStatus = computeCircleLifecycleStatus(
-    circle.circleStatus,
-    circle.members.length,
-    circle.minMembers,
+  // Mark any pending invitation for this user as accepted as well
+  await SkillCircleModel.updateOne(
+    { _id: circleId, invitations: { $elemMatch: { user: userObjId, status: 'pending' } } },
+    { $set: { 'invitations.$.status': 'accepted', 'invitations.$.respondedAt': now } },
   );
-  await circle.save();
+
+  if (
+    joinedCircle.circleStatus === 'forming' &&
+    joinedCircle.members.length >= joinedCircle.minMembers
+  ) {
+    await SkillCircleModel.findOneAndUpdate(
+      {
+        _id: circleId,
+        circleStatus: 'forming',
+        $expr: { $gte: [{ $size: '$members' }, '$minMembers'] },
+      },
+      { $set: { circleStatus: 'active' } },
+    );
+  }
 
   return getSkillCircleDetails(circleId, actingUserId);
 }

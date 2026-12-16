@@ -286,9 +286,14 @@ export async function getRecommendationsForStudent(
     candidateFilter.college = currentProfile.college;
   }
 
-  const [candidateProfiles, allSkills, connections] = await Promise.all([
-    ProfileModel.find(candidateFilter),
-    SkillModel.find({}).lean(),
+  const candidateProfiles = await ProfileModel.find(candidateFilter);
+  const relevantUserIds = [
+    new mongoose.Types.ObjectId(userId),
+    ...candidateProfiles.map((p) => p.user),
+  ];
+
+  const [allSkills, connections] = await Promise.all([
+    SkillModel.find({ user: { $in: relevantUserIds } }).lean(),
     ConnectionModel.find({
       status: { $in: ['pending', 'accepted'] },
       $or: [{ sender: userId }, { receiver: userId }],

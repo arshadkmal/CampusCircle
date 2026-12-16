@@ -5,27 +5,56 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { MobileNav } from './components/MobileNav';
-import { ScheduleSessionModal } from './components/ScheduleSessionModal';
+import {
+  CreateSessionFormPayload,
+  ScheduleSessionModal,
+} from './components/ScheduleSessionModal';
 import { SessionDetailModal } from './components/SessionDetailModal';
 import { Sidebar } from './components/Sidebar';
+import { ErrorState, LoadingState } from './components/StateViews';
 import { StudentDetailModal } from './components/StudentDetailModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TopHeader } from './components/TopHeader';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { INITIAL_STATE } from './data/initialData';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage, RegisterPayload } from './pages/RegisterPage';
 import {
+  adaptApiCircle,
+  adaptApiFeedback,
+  adaptApiProfile,
+  adaptApiProgressTrack,
+  adaptApiSession,
+  adaptApiSkill,
+  adaptDiscoveredAndMatchedPeers,
+  deriveLiveActivitiesAndNotifications,
+  formatRelativeDate,
+  normalizeAvailabilitySlots,
+} from './services/adapters';
+import { ApiError } from './services/api';
+import { ApiStudentProfile } from './services/apiTypes';
+import { authService } from './services/authService';
+import { circleService } from './services/circleService';
+import { connectionService } from './services/connectionService';
+import { discoveryService } from './services/discoveryService';
+import { feedbackService } from './services/feedbackService';
+import { matchingService } from './services/matchingService';
+import { profileService } from './services/profileService';
+import { progressService } from './services/progressService';
+import { sessionService } from './services/sessionService';
+import { skillService } from './services/skillService';
+import {
   AppRoute,
   AppSettings,
   AppState,
+  CourseName,
   LearningSession,
   NavTab,
   NotificationItem,
   SkillCircle,
   SkillItem,
   SkillTrack,
-  StudentPeer,
   ToastMessage,
   UserProfile,
 } from './types';
@@ -38,7 +67,7 @@ import { CircleDetailsView } from './views/CircleDetailsView';
 import { ConnectionsView } from './views/ConnectionsView';
 import { DashboardView } from './views/DashboardView';
 import { DiscoverStudentsView } from './views/DiscoverStudentsView';
-import { FeedbackView } from './views/FeedbackView';
+import { FeedbackSubmissionPayload, FeedbackView } from './views/FeedbackView';
 import { MySkillsView } from './views/MySkillsView';
 import { ProfileView } from './views/ProfileView';
 import { ProgressView } from './views/ProgressView';
@@ -46,25 +75,66 @@ import { SettingsView } from './views/SettingsView';
 import { SessionsView } from './views/SessionsView';
 import { SkillCirclesView } from './views/SkillCirclesView';
 
-const STORAGE_KEY = 'campuscircle_microtek_v2';
+const UI_PREFS_KEY = 'campuscircle_ui_prefs_v1';
 
-function loadInitialState(): AppState {
+const DEFAULT_SETTINGS: AppSettings = {
+  darkMode: false,
+  sessionReminders: true,
+  matchAlerts: true,
+  emailDigest: true,
+  publicDirectory: true,
+};
+
+function loadUiPrefs(): AppSettings {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_STATE;
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    if (!parsed || !parsed.profile || !Array.isArray(parsed.peers)) {
-      return INITIAL_STATE;
-    }
-    return { ...INITIAL_STATE, ...parsed };
+    const raw = window.localStorage.getItem(UI_PREFS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      darkMode: Boolean(parsed.darkMode),
+      sessionReminders: parsed.sessionReminders ?? true,
+      matchAlerts: parsed.matchAlerts ?? true,
+      emailDigest: parsed.emailDigest ?? true,
+    };
   } catch {
-    return INITIAL_STATE;
+    return DEFAULT_SETTINGS;
   }
 }
 
+function createEmptyLiveState(settings: AppSettings): AppState {
+  return {
+    profile: {
+      id: '',
+      name: '',
+      avatarUrl: '',
+      shortRole: '',
+      major: 'BCA',
+      year: '1st Year',
+      university: 'Microtek College',
+      bio: '',
+      email: '',
+      preferredMode: 'In-person & Hybrid',
+      publicDirectory: true,
+      availability: normalizeAvailabilitySlots([]),
+    },
+    teachSkills: [],
+    learnSkills: [],
+    peers: [],
+    circles: [],
+    sessions: [],
+    skillTracks: [],
+    activities: [],
+    feedbackEntries: [],
+    notifications: [],
+    sessionsCompletedCount: 0,
+    learningHoursCount: 0,
+    avgPeerRating: 0,
+    settings,
+  };
+}
+
 function getInitialRoute(): AppRoute {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('autostart') === '1') return 'app';
   const hash = window.location.hash.replace(/^#\/?/, '');
   if (hash === 'login') return 'login';
   if (hash === 'register') return 'register';
@@ -104,8 +174,32 @@ function getInitialTab(): NavTab {
   return validTabs.includes(hash) ? hash : 'dashboard';
 }
 
-export default function App() {
-  const [state, setState] = useState<AppState>(() => loadInitialState());
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
+interface WorkspaceProps {
+  onBindSessionExpired: (cb: () => void) => void;
+}
+
+function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
+  const {
+    mode,
+    user,
+    isAuthenticated,
+    authLoading,
+    login,
+    register,
+    logout,
+    updateAuthUser,
+    enterDemoMode,
+    exitDemoMode,
+  } = useAuth();
+
+  const [uiPrefs, setUiPrefs] = useState<AppSettings>(() => loadUiPrefs());
+  const [state, setState] = useState<AppState>(() => createEmptyLiveState(loadUiPrefs()));
   const [route, setRoute] = useState<AppRoute>(() => getInitialRoute());
   const [activeTab, setActiveTab] = useState<NavTab>(() => getInitialTab());
   const [selectedCircleId, setSelectedCircleId] = useState<string | null>(null);
@@ -117,30 +211,44 @@ export default function App() {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [scheduleDefaultPartner, setScheduleDefaultPartner] = useState<string | undefined>(undefined);
-  const [preselectedFeedbackSession, setPreselectedFeedbackSession] = useState<string | undefined>(
+  const [preselectedFeedbackSessionId, setPreselectedFeedbackSessionId] = useState<string | undefined>(
     undefined,
   );
   const [simulateError, setSimulateError] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<{ title: string; message: string } | null>(
+    null,
+  );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Persist frontend state locally
+  const isDemoMode = mode === 'demo';
+
+  // Persist lightweight UI theme/preferences only (never auth tokens or live DB data)
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(
+        UI_PREFS_KEY,
+        JSON.stringify({
+          darkMode: uiPrefs.darkMode,
+          sessionReminders: uiPrefs.sessionReminders,
+          matchAlerts: uiPrefs.matchAlerts,
+          emailDigest: uiPrefs.emailDigest,
+        }),
+      );
     } catch {
-      // Ignore storage quota issues in private browsing
+      // Ignore storage errors in private browsing
     }
-  }, [state]);
+  }, [uiPrefs]);
 
   // Sync dark mode on documentElement
   useEffect(() => {
     const root = document.documentElement;
-    if (state.settings.darkMode) {
+    if (uiPrefs.darkMode) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-  }, [state.settings.darkMode]);
+  }, [uiPrefs.darkMode]);
 
   // Sync URL hash for clean navigation
   useEffect(() => {
@@ -156,7 +264,7 @@ export default function App() {
       setToasts((prev) => [...prev.slice(-1), { id, variant, title, description }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3200);
+      }, 3600);
     },
     [],
   );
@@ -171,209 +279,490 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  // Auth handlers (frontend preview state)
-  const handleLoginSuccess = (email: string) => {
-    setState((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        email: email || prev.profile.email,
-      },
-    }));
+  // Bind global 401 session-expired handler
+  useEffect(() => {
+    onBindSessionExpired(() => {
+      setState(createEmptyLiveState(uiPrefs));
+      setRoute('login');
+      pushToast('warning', 'Session expired', 'Please sign in again to continue.');
+    });
+  }, [onBindSessionExpired, pushToast, uiPrefs]);
+
+  // Load all real MongoDB workspace data for authenticated live user
+  const loadLiveWorkspace = useCallback(
+    async (activeUser: ApiStudentProfile, showSpinner = false) => {
+      if (showSpinner) setWorkspaceLoading(true);
+      setWorkspaceError(null);
+      try {
+        const [
+          profileRes,
+          skillsRes,
+          studentsRes,
+          matchesRes,
+          connectionsRes,
+          circlesRes,
+          sessionsRes,
+          progressRes,
+          feedbackRes,
+        ] = await Promise.all([
+          profileService.getMe(),
+          skillService.list(),
+          discoveryService.list({ limit: 50 }),
+          matchingService.getRecommendations({ limit: 30 }),
+          connectionService.list(),
+          circleService.list(),
+          sessionService.list(),
+          progressService.getSummary(),
+          feedbackService.list(),
+        ]);
+
+        const apiProfile = profileRes.profile || activeUser;
+        const adaptedProfile = adaptApiProfile(apiProfile);
+
+        const teachSkills = skillsRes.skills
+          .filter((s) => s.type === 'teach')
+          .map(adaptApiSkill);
+        const learnSkills = skillsRes.skills
+          .filter((s) => s.type === 'learn')
+          .map(adaptApiSkill);
+
+        const peers = adaptDiscoveredAndMatchedPeers(
+          studentsRes.students,
+          matchesRes.recommendations,
+          connectionsRes.all,
+          apiProfile.id,
+        );
+
+        const circles = circlesRes.circles.map((c) => adaptApiCircle(c, apiProfile.id));
+
+        const receivedEntries = feedbackRes.received.map((f) => adaptApiFeedback(f, 'received'));
+        const givenEntries = feedbackRes.given.map((f) => adaptApiFeedback(f, 'given'));
+        const feedbackEntries = [...receivedEntries, ...givenEntries];
+        const givenSessionIds = new Set(
+          givenEntries.map((g) => g.sessionId).filter((id): id is string => Boolean(id)),
+        );
+
+        const sessions = sessionsRes.sessions.map((s) =>
+          adaptApiSession(s, apiProfile.id, givenSessionIds),
+        );
+
+        const skillTracks = progressRes.tracks.map(adaptApiProgressTrack);
+
+        const { activities, notifications } = deriveLiveActivitiesAndNotifications({
+          connections: connectionsRes.all,
+          circles,
+          sessions,
+          feedbackEntries,
+          currentUserId: apiProfile.id,
+        });
+
+        setState({
+          profile: adaptedProfile,
+          teachSkills,
+          learnSkills,
+          peers,
+          circles,
+          sessions,
+          skillTracks,
+          activities,
+          feedbackEntries,
+          notifications,
+          sessionsCompletedCount: progressRes.metrics.sessionsCompleted,
+          learningHoursCount: progressRes.metrics.totalLearningHours,
+          avgPeerRating: progressRes.metrics.averagePeerRating,
+          settings: {
+            ...uiPrefs,
+            publicDirectory: adaptedProfile.publicDirectory ?? true,
+          },
+        });
+      } catch (err) {
+        // 401 responses are already handled globally by AuthContext -> Login redirect
+        if (err instanceof ApiError && err.status === 401) {
+          return;
+        }
+        const msg = getErrorMessage(
+          err,
+          'Unable to load CampusCircle data from the backend API.',
+        );
+        const title =
+          err instanceof ApiError && err.status === 400
+            ? 'Invalid API Request Parameters'
+            : err instanceof ApiError && err.status === 403
+              ? 'Access Denied'
+              : 'Unable to connect to CampusCircle API';
+        setWorkspaceError({ title, message: msg });
+      } finally {
+        if (showSpinner) setWorkspaceLoading(false);
+      }
+    },
+    [uiPrefs],
+  );
+
+  // Hydrate workspace when authenticated user or mode changes
+  useEffect(() => {
+    if (authLoading) return;
+
+    if (isDemoMode) {
+      setWorkspaceError(null);
+      setWorkspaceLoading(false);
+      setState({
+        ...INITIAL_STATE,
+        settings: { ...INITIAL_STATE.settings, ...uiPrefs },
+      });
+      return;
+    }
+
+    if (user) {
+      void loadLiveWorkspace(user, true);
+      if (route === 'login' || route === 'register') {
+        setRoute('app');
+      }
+    } else {
+      setState(createEmptyLiveState(uiPrefs));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, isDemoMode, user?.id]);
+
+  // Route protection: redirect unauthenticated direct workspace access to Login
+  useEffect(() => {
+    if (!authLoading && route === 'app' && !isAuthenticated) {
+      setRoute('login');
+    }
+  }, [authLoading, route, isAuthenticated]);
+
+  const refreshLive = useCallback(async () => {
+    if (!isDemoMode && user) {
+      await loadLiveWorkspace(user, false);
+    }
+  }, [isDemoMode, user, loadLiveWorkspace]);
+
+  // Auth handlers
+  const handleLogin = async (email: string, password: string) => {
+    const student = await login(email, password);
     setRoute('app');
     setActiveTab('dashboard');
-    pushToast('success', 'Signed in', `Welcome back, ${state.profile.name}.`);
+    pushToast('success', 'Signed in', `Welcome back, ${student.name}.`);
+  };
+
+  const handleRegister = async (payload: RegisterPayload) => {
+    const student = await register({
+      name: payload.name,
+      email: payload.email,
+      password: payload.password,
+      college: payload.university,
+      course: payload.major,
+      academicYear: payload.year,
+    });
+
+    // Optional initial skills entered on registration form
+    const initialSkillCreates: Promise<unknown>[] = [];
+    if (payload.initialTeachSkill.trim()) {
+      initialSkillCreates.push(
+        skillService.create({
+          name: payload.initialTeachSkill.trim(),
+          category: 'Programming',
+          type: 'teach',
+          proficiency: 'Intermediate',
+          description: 'Added during registration.',
+        }),
+      );
+    }
+    if (payload.initialLearnSkill.trim()) {
+      initialSkillCreates.push(
+        skillService.create({
+          name: payload.initialLearnSkill.trim(),
+          category: 'Web Development',
+          type: 'learn',
+          proficiency: 'Beginner',
+          description: 'Added during registration.',
+        }),
+      );
+    }
+    if (initialSkillCreates.length > 0) {
+      await Promise.allSettled(initialSkillCreates);
+    }
+
+    setRoute('app');
+    setActiveTab('dashboard');
+    pushToast('success', 'Student account created', `Welcome to CampusCircle, ${student.name}!`);
+    await loadLiveWorkspace(student, false);
   };
 
   const handleDemoSignIn = () => {
+    enterDemoMode();
+    setSimulateError(false);
     setRoute('app');
     setActiveTab('dashboard');
-    pushToast('info', 'Demo Student Dashboard', 'Signed in as Aarav Sharma (BCA · Microtek College).');
+    pushToast(
+      'info',
+      'Offline Demo Mode',
+      'Viewing sample Microtek College data. Sign in or register for a real account.',
+    );
   };
 
-  const handleRegisterSuccess = (payload: RegisterPayload) => {
-    const shortMajor = payload.major.trim();
-    setState((prev) => {
-      const nextTeach = payload.initialTeachSkill
-        ? [
-            {
-              id: `teach-${Date.now()}`,
-              name: payload.initialTeachSkill,
-              level: 'Intermediate' as const,
-              category: 'Programming',
-              description: 'Added during student registration.',
-            },
-            ...prev.teachSkills,
-          ]
-        : prev.teachSkills;
-      const nextLearn = payload.initialLearnSkill
-        ? [
-            {
-              id: `learn-${Date.now()}`,
-              name: payload.initialLearnSkill,
-              level: 'Beginner' as const,
-              category: 'Frontend',
-              description: 'Added during student registration.',
-            },
-            ...prev.learnSkills,
-          ]
-        : prev.learnSkills;
-
-      return {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          name: payload.name,
-          email: payload.email,
-          major: payload.major,
-          year: payload.year,
-          university: payload.university,
-          shortRole: `${shortMajor} · ${payload.year}`,
-        },
-        teachSkills: nextTeach,
-        learnSkills: nextLearn,
-      };
-    });
-    setRoute('app');
-    setActiveTab('dashboard');
-    pushToast('success', 'Student account created', `Welcome to CampusCircle, ${payload.name}!`);
-  };
-
-  const handleLogout = () => {
-    setRoute('landing');
+  const handleLogout = async () => {
+    await logout();
     setSelectedCircleId(null);
+    setSelectedStudentId(null);
+    setSelectedSessionId(null);
+    setState(createEmptyLiveState(uiPrefs));
+    setRoute('landing');
     pushToast('info', 'Signed out', 'Returned to the CampusCircle landing page.');
   };
 
   // Peer / Connection Actions
-  const handleSendRequest = (peerId: string) => {
+  const handleSendRequest = async (peerId: string) => {
     const peer = state.peers.find((p) => p.id === peerId);
     if (!peer) return;
-    setState((prev) => ({
-      ...prev,
-      peers: prev.peers.map((p) =>
-        p.id === peerId ? { ...p, connectionStatus: 'sent' } : p,
-      ),
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          icon: 'person_add',
-          accent: 'primary',
-          text: `Sent a skill exchange request to ${peer.name}`,
-          timestamp: 'Just now',
-        },
-        ...prev.activities,
-      ],
-    }));
-    pushToast('success', 'Request sent', `Connection request sent to ${peer.name}.`);
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        peers: prev.peers.map((p) => (p.id === peerId ? { ...p, connectionStatus: 'sent' } : p)),
+        activities: [
+          {
+            id: `act-${Date.now()}`,
+            icon: 'person_add',
+            accent: 'primary',
+            text: `Sent a skill exchange request to ${peer.name}`,
+            timestamp: 'Just now',
+          },
+          ...prev.activities,
+        ],
+      }));
+      pushToast('success', 'Request sent', `Connection request sent to ${peer.name}.`);
+      return;
+    }
+
+    try {
+      await connectionService.sendRequest(peerId);
+      await refreshLive();
+      pushToast('success', 'Request sent', `Connection request sent to ${peer.name}.`);
+    } catch (err) {
+      pushToast('error', 'Request failed', getErrorMessage(err, 'Unable to send connection request.'));
+    }
   };
 
-  const handleAcceptRequest = (peerId: string) => {
+  const handleAcceptRequest = async (peerId: string) => {
     const peer = state.peers.find((p) => p.id === peerId);
     if (!peer) return;
-    setState((prev) => ({
-      ...prev,
-      peers: prev.peers.map((p) =>
-        p.id === peerId ? { ...p, connectionStatus: 'connected' } : p,
-      ),
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          icon: 'check_circle',
-          accent: 'tertiary',
-          text: `Connected with ${peer.name} for peer skill exchanges`,
-          timestamp: 'Just now',
-        },
-        ...prev.activities,
-      ],
-    }));
-    pushToast('success', 'Connection accepted', `You and ${peer.name} are now connected.`);
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        peers: prev.peers.map((p) =>
+          p.id === peerId ? { ...p, connectionStatus: 'connected' } : p,
+        ),
+        activities: [
+          {
+            id: `act-${Date.now()}`,
+            icon: 'check_circle',
+            accent: 'tertiary',
+            text: `Connected with ${peer.name} for peer skill exchanges`,
+            timestamp: 'Just now',
+          },
+          ...prev.activities,
+        ],
+      }));
+      pushToast('success', 'Connection accepted', `You and ${peer.name} are now connected.`);
+      return;
+    }
+
+    if (!peer.connectionId) {
+      pushToast('error', 'Missing connection record', 'Refresh and try accepting again.');
+      return;
+    }
+    try {
+      await connectionService.respond(peer.connectionId, 'accepted');
+      await refreshLive();
+      pushToast('success', 'Connection accepted', `You and ${peer.name} are now connected.`);
+    } catch (err) {
+      pushToast('error', 'Could not accept', getErrorMessage(err, 'Unable to accept connection request.'));
+    }
   };
 
-  const handleDeclineRequest = (peerId: string) => {
+  const handleDeclineRequest = async (peerId: string) => {
     const peer = state.peers.find((p) => p.id === peerId);
-    setState((prev) => ({
-      ...prev,
-      peers: prev.peers.map((p) =>
-        p.id === peerId ? { ...p, connectionStatus: 'none' } : p,
-      ),
-    }));
-    if (peer) pushToast('info', 'Request declined', `Declined request from ${peer.name}.`);
+    if (!peer) return;
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        peers: prev.peers.map((p) => (p.id === peerId ? { ...p, connectionStatus: 'none' } : p)),
+      }));
+      pushToast('info', 'Request declined', `Declined request from ${peer.name}.`);
+      return;
+    }
+
+    if (!peer.connectionId) return;
+    try {
+      await connectionService.respond(peer.connectionId, 'declined');
+      await refreshLive();
+      pushToast('info', 'Request declined', `Declined request from ${peer.name}.`);
+    } catch (err) {
+      pushToast('error', 'Could not decline', getErrorMessage(err, 'Unable to decline request.'));
+    }
   };
 
-  const handleCancelRequest = (peerId: string) => {
+  const handleCancelRequest = async (peerId: string) => {
     const peer = state.peers.find((p) => p.id === peerId);
-    setState((prev) => ({
-      ...prev,
-      peers: prev.peers.map((p) =>
-        p.id === peerId ? { ...p, connectionStatus: 'none' } : p,
-      ),
-    }));
-    if (peer) pushToast('info', 'Request cancelled', `Cancelled pending request to ${peer.name}.`);
+    if (!peer) return;
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        peers: prev.peers.map((p) => (p.id === peerId ? { ...p, connectionStatus: 'none' } : p)),
+      }));
+      pushToast('info', 'Request cancelled', `Cancelled pending request to ${peer.name}.`);
+      return;
+    }
+
+    if (!peer.connectionId) return;
+    try {
+      await connectionService.remove(peer.connectionId);
+      await refreshLive();
+      pushToast('info', 'Request cancelled', `Cancelled pending request to ${peer.name}.`);
+    } catch (err) {
+      pushToast('error', 'Could not cancel', getErrorMessage(err, 'Unable to cancel request.'));
+    }
   };
 
-  const handleRemoveConnection = (peerId: string) => {
+  const handleRemoveConnection = async (peerId: string) => {
     const peer = state.peers.find((p) => p.id === peerId);
-    setState((prev) => ({
-      ...prev,
-      peers: prev.peers.map((p) =>
-        p.id === peerId ? { ...p, connectionStatus: 'none' } : p,
-      ),
-    }));
-    if (peer) pushToast('info', 'Connection removed', `Removed ${peer.name} from connections.`);
+    if (!peer) return;
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        peers: prev.peers.map((p) => (p.id === peerId ? { ...p, connectionStatus: 'none' } : p)),
+      }));
+      pushToast('info', 'Connection removed', `Removed ${peer.name} from connections.`);
+      return;
+    }
+
+    if (!peer.connectionId) return;
+    try {
+      await connectionService.remove(peer.connectionId);
+      await refreshLive();
+      pushToast('info', 'Connection removed', `Removed ${peer.name} from connections.`);
+    } catch (err) {
+      pushToast('error', 'Could not remove', getErrorMessage(err, 'Unable to remove connection.'));
+    }
   };
 
   // Skills CRUD
-  const handleAddSkill = (list: 'teach' | 'learn', item: Omit<SkillItem, 'id'>) => {
-    const created: SkillItem = { ...item, id: `${list}-${Date.now()}` };
-    setState((prev) => ({
-      ...prev,
-      teachSkills: list === 'teach' ? [created, ...prev.teachSkills] : prev.teachSkills,
-      learnSkills: list === 'learn' ? [created, ...prev.learnSkills] : prev.learnSkills,
-    }));
+  const handleAddSkill = async (list: 'teach' | 'learn', item: Omit<SkillItem, 'id'>) => {
+    if (isDemoMode) {
+      const created: SkillItem = { ...item, id: `${list}-${Date.now()}` };
+      setState((prev) => ({
+        ...prev,
+        teachSkills: list === 'teach' ? [created, ...prev.teachSkills] : prev.teachSkills,
+        learnSkills: list === 'learn' ? [created, ...prev.learnSkills] : prev.learnSkills,
+      }));
+      pushToast(
+        'success',
+        'Skill added',
+        `${created.name} (${created.level}) added to ${
+          list === 'teach' ? 'Skills I Can Teach' : 'Skills I Want to Learn'
+        }.`,
+      );
+      return;
+    }
+
+    await skillService.create({
+      name: item.name,
+      category: item.category,
+      type: list,
+      proficiency: item.level,
+      description: item.description,
+    });
+    await refreshLive();
     pushToast(
       'success',
-      'Skill added',
-      `${created.name} (${created.level}) added to ${
-        list === 'teach' ? 'Skills I Can Teach' : 'Skills I Want to Learn'
-      }.`,
+      'Skill saved',
+      `${item.name} (${item.level}) added and matching recommendations refreshed.`,
     );
   };
 
-  const handleUpdateSkill = (list: 'teach' | 'learn', item: SkillItem) => {
-    setState((prev) => ({
-      ...prev,
-      teachSkills:
-        list === 'teach'
-          ? prev.teachSkills.map((s) => (s.id === item.id ? item : s))
-          : prev.teachSkills,
-      learnSkills:
-        list === 'learn'
-          ? prev.learnSkills.map((s) => (s.id === item.id ? item : s))
-          : prev.learnSkills,
-    }));
+  const handleUpdateSkill = async (list: 'teach' | 'learn', item: SkillItem) => {
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        teachSkills:
+          list === 'teach'
+            ? prev.teachSkills.map((s) => (s.id === item.id ? item : s))
+            : prev.teachSkills,
+        learnSkills:
+          list === 'learn'
+            ? prev.learnSkills.map((s) => (s.id === item.id ? item : s))
+            : prev.learnSkills,
+      }));
+      pushToast('success', 'Skill updated', `Saved changes to ${item.name}.`);
+      return;
+    }
+
+    await skillService.update(item.id, {
+      name: item.name,
+      category: item.category,
+      type: list,
+      proficiency: item.level,
+      description: item.description,
+    });
+    await refreshLive();
     pushToast('success', 'Skill updated', `Saved changes to ${item.name}.`);
   };
 
-  const handleDeleteSkill = (list: 'teach' | 'learn', skillId: string) => {
+  const handleDeleteSkill = async (list: 'teach' | 'learn', skillId: string) => {
     const target =
       list === 'teach'
         ? state.teachSkills.find((s) => s.id === skillId)
         : state.learnSkills.find((s) => s.id === skillId);
-    setState((prev) => ({
-      ...prev,
-      teachSkills:
-        list === 'teach' ? prev.teachSkills.filter((s) => s.id !== skillId) : prev.teachSkills,
-      learnSkills:
-        list === 'learn' ? prev.learnSkills.filter((s) => s.id !== skillId) : prev.learnSkills,
-    }));
-    if (target) pushToast('info', 'Skill removed', `Removed ${target.name} from your profile.`);
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        teachSkills:
+          list === 'teach' ? prev.teachSkills.filter((s) => s.id !== skillId) : prev.teachSkills,
+        learnSkills:
+          list === 'learn' ? prev.learnSkills.filter((s) => s.id !== skillId) : prev.learnSkills,
+      }));
+      if (target) pushToast('info', 'Skill removed', `Removed ${target.name} from your profile.`);
+      return;
+    }
+
+    try {
+      await skillService.remove(skillId);
+      await refreshLive();
+      if (target) pushToast('info', 'Skill removed', `Removed ${target.name} from your profile.`);
+    } catch (err) {
+      pushToast('error', 'Delete failed', getErrorMessage(err, 'Unable to remove skill.'));
+    }
   };
 
   // Profile Save
-  const handleSaveProfile = (updated: UserProfile) => {
-    setState((prev) => ({ ...prev, profile: updated }));
-    pushToast('success', 'Profile saved', 'Your academic details and availability were updated.');
+  const handleSaveProfile = async (updated: UserProfile) => {
+    if (isDemoMode) {
+      setState((prev) => ({ ...prev, profile: updated }));
+      pushToast('success', 'Profile saved', 'Updated offline demo profile.');
+      return;
+    }
+
+    const res = await profileService.updateMe({
+      name: updated.name,
+      college: updated.university,
+      course: updated.major as CourseName,
+      academicYear: updated.year as '1st Year' | '2nd Year' | '3rd Year',
+      bio: updated.bio,
+      availability: updated.availability,
+      profileImage: updated.avatarUrl,
+      preferredMode: updated.preferredMode as
+        | 'In-person & Hybrid'
+        | 'In-person Only'
+        | 'Online Only',
+    });
+    updateAuthUser(res.profile);
+    await refreshLive();
+    pushToast('success', 'Profile saved', 'Your academic profile and availability were updated.');
   };
 
   // Circles Actions
@@ -383,117 +772,230 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleToggleJoinCircle = (circleId: string) => {
+  const handleToggleJoinCircle = async (circleId: string) => {
     const circle = state.circles.find((c) => c.id === circleId);
     if (!circle) return;
-    const updatedCircle = computeCircleAfterMembershipToggle(
-      circle,
-      state.profile.name,
-      state.profile.avatarUrl,
-    );
-    setState((prev) => ({
-      ...prev,
-      circles: prev.circles.map((c) => (c.id === circleId ? updatedCircle : c)),
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          icon: 'groups',
-          accent: 'secondary',
-          text: updatedCircle.joined
-            ? `Joined ${updatedCircle.name} Skill Circle`
-            : `Left ${updatedCircle.name} Skill Circle`,
-          timestamp: 'Just now',
-        },
-        ...prev.activities,
-      ],
-    }));
-    pushToast(
-      updatedCircle.joined ? 'success' : 'info',
-      updatedCircle.joined ? 'Joined Skill Circle' : 'Left Skill Circle',
-      updatedCircle.name,
-    );
+
+    if (isDemoMode) {
+      const updatedCircle = computeCircleAfterMembershipToggle(
+        circle,
+        state.profile.name,
+        state.profile.avatarUrl,
+      );
+      setState((prev) => ({
+        ...prev,
+        circles: prev.circles.map((c) => (c.id === circleId ? updatedCircle : c)),
+      }));
+      pushToast(
+        updatedCircle.joined ? 'success' : 'info',
+        updatedCircle.joined ? 'Joined Skill Circle' : 'Left Skill Circle',
+        updatedCircle.name,
+      );
+      return;
+    }
+
+    try {
+      if (circle.joined) {
+        await circleService.leave(circleId);
+        pushToast('info', 'Left Skill Circle', circle.name);
+      } else {
+        await circleService.join(circleId);
+        pushToast('success', 'Joined Skill Circle', circle.name);
+      }
+      await refreshLive();
+    } catch (err) {
+      pushToast(
+        'error',
+        circle.joined ? 'Could not leave circle' : 'Could not join circle',
+        getErrorMessage(err, 'Skill circle membership update failed.'),
+      );
+    }
   };
 
-  const handleCreateCircle = (input: {
+  const handleRespondCircleInvitation = async (
+    circleId: string,
+    decision: 'accept' | 'decline',
+  ) => {
+    const circle = state.circles.find((c) => c.id === circleId);
+    if (isDemoMode) {
+      pushToast('info', 'Demo mode', 'Sign in with a real account to manage circle invitations.');
+      return;
+    }
+
+    try {
+      await circleService.respondInvitation(
+        circleId,
+        decision === 'accept' ? 'accepted' : 'declined',
+      );
+      await refreshLive();
+      pushToast(
+        decision === 'accept' ? 'success' : 'info',
+        decision === 'accept' ? 'Invitation accepted' : 'Invitation declined',
+        circle?.name,
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Invitation error',
+        getErrorMessage(err, 'Unable to respond to invitation.'),
+      );
+    }
+  };
+
+  const handleCompleteCircle = async (circleId: string) => {
+    const circle = state.circles.find((c) => c.id === circleId);
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        circles: prev.circles.map((c) => (c.id === circleId ? { ...c, status: 'Completed' } : c)),
+      }));
+      pushToast('success', 'Circle completed', circle?.name);
+      return;
+    }
+
+    try {
+      await circleService.complete(circleId);
+      await refreshLive();
+      pushToast('success', 'Circle marked completed', circle?.name);
+    } catch (err) {
+      pushToast('error', 'Update failed', getErrorMessage(err, 'Unable to complete circle.'));
+    }
+  };
+
+  const handleCreateCircle = async (input: {
     name: string;
+    targetSkill: string;
     goal: string;
     description: string;
     maxMembers: number;
     location: string;
     nextMeeting: string;
     focusSkills: string[];
+    isPrivate: boolean;
   }) => {
-    const newCircle: SkillCircle = {
-      id: `circle-${Date.now()}`,
-      name: input.name,
-      status: 'Forming',
-      goal: `${input.goal} · 1/${input.maxMembers} confirmed`,
+    if (isDemoMode) {
+      const newCircle: SkillCircle = {
+        id: `circle-${Date.now()}`,
+        name: input.name,
+        targetSkill: input.targetSkill,
+        status: 'Forming',
+        goal: input.goal,
+        description: input.description,
+        minMembers: 3,
+        confirmedCount: 1,
+        maxMembers: input.maxMembers,
+        pendingInvites: 0,
+        nextMeeting: input.nextMeeting,
+        location: input.location,
+        focusSkills: input.focusSkills,
+        isPrivate: input.isPrivate,
+        isOwner: true,
+        memberAvatars: [
+          {
+            name: state.profile.name,
+            avatarUrl: state.profile.avatarUrl,
+            role: 'Circle Owner',
+          },
+        ],
+        joined: true,
+        notes: [],
+      };
+      setState((prev) => ({
+        ...prev,
+        circles: [newCircle, ...prev.circles],
+      }));
+      setSelectedCircleId(newCircle.id);
+      pushToast('success', 'Skill Circle created', `${newCircle.name} is now forming.`);
+      return;
+    }
+
+    const res = await circleService.create({
+      title: input.name,
+      targetSkill: input.targetSkill,
+      learningGoal: input.goal,
       description: input.description,
-      confirmedCount: 1,
-      maxMembers: input.maxMembers,
-      pendingInvites: 0,
-      nextMeeting: input.nextMeeting,
-      location: input.location,
+      college: state.profile.university || 'Microtek College',
       focusSkills: input.focusSkills,
-      memberAvatars: [
-        {
-          name: state.profile.name,
-          avatarUrl: state.profile.avatarUrl,
-          role: 'Circle Lead',
-        },
-      ],
-      joined: true,
-      notes: [],
-    };
-    setState((prev) => ({
-      ...prev,
-      circles: [newCircle, ...prev.circles],
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          icon: 'groups',
-          accent: 'primary',
-          text: `Created Skill Circle: ${newCircle.name}`,
-          timestamp: 'Just now',
-        },
-        ...prev.activities,
-      ],
-    }));
-    setSelectedCircleId(newCircle.id);
-    pushToast('success', 'Skill Circle created', `${newCircle.name} is now forming.`);
+      location: input.location,
+      scheduleSummary: input.nextMeeting,
+      minMembers: 3,
+      maxMembers: input.maxMembers,
+      isPrivate: input.isPrivate,
+    });
+    await refreshLive();
+    setSelectedCircleId(res.circle.id);
+    pushToast(
+      'success',
+      'Skill Circle created',
+      `${res.circle.title} is forming (invite classmates to reach 3 confirmed members).`,
+    );
   };
 
-  const handleInvitePeerToCircle = (circleId: string, peerName: string) => {
-    setState((prev) => ({
-      ...prev,
-      circles: prev.circles.map((c) =>
-        c.id === circleId ? { ...c, pendingInvites: c.pendingInvites + 1 } : c,
-      ),
-    }));
-    pushToast('success', 'Invitation sent', `Invited ${peerName} to join this Skill Circle.`);
+  const handleInvitePeerToCircle = async (
+    circleId: string,
+    peerId: string,
+    peerName: string,
+  ) => {
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        circles: prev.circles.map((c) =>
+          c.id === circleId ? { ...c, pendingInvites: c.pendingInvites + 1 } : c,
+        ),
+      }));
+      pushToast('success', 'Invitation sent', `Invited ${peerName} to join this Skill Circle.`);
+      return;
+    }
+
+    try {
+      await circleService.invite(circleId, peerId);
+      await refreshLive();
+      pushToast(
+        'success',
+        'Invitation sent',
+        `Invited ${peerName} (pending until they accept).`,
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Invitation failed',
+        getErrorMessage(err, 'Unable to invite classmate to this circle.'),
+      );
+    }
   };
 
-  const handleAddCircleNote = (circleId: string, content: string) => {
-    setState((prev) => ({
-      ...prev,
-      circles: prev.circles.map((c) =>
-        c.id === circleId
-          ? {
-              ...c,
-              notes: [
-                {
-                  id: `note-${Date.now()}`,
-                  authorName: prev.profile.name,
-                  timestamp: 'Just now',
-                  content,
-                },
-                ...(c.notes ?? []),
-              ],
-            }
-          : c,
-      ),
-    }));
-    pushToast('success', 'Note posted', 'Shared with Skill Circle members.');
+  const handleAddCircleNote = async (circleId: string, content: string) => {
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        circles: prev.circles.map((c) =>
+          c.id === circleId
+            ? {
+                ...c,
+                notes: [
+                  {
+                    id: `note-${Date.now()}`,
+                    authorName: prev.profile.name,
+                    timestamp: 'Just now',
+                    content,
+                  },
+                  ...(c.notes ?? []),
+                ],
+              }
+            : c,
+        ),
+      }));
+      pushToast('success', 'Note posted', 'Shared with Skill Circle members.');
+      return;
+    }
+
+    try {
+      await circleService.addNote(circleId, content);
+      await refreshLive();
+      pushToast('success', 'Note posted', 'Shared with confirmed circle members.');
+    } catch (err) {
+      pushToast('error', 'Could not post note', getErrorMessage(err, 'Unable to save circle note.'));
+    }
   };
 
   // Sessions Actions
@@ -502,141 +1004,287 @@ export default function App() {
     setScheduleModalOpen(true);
   };
 
-  const handleCreateSession = (sessionData: Omit<LearningSession, 'id'>) => {
-    const newSession: LearningSession = {
-      ...sessionData,
-      id: `sess-${Date.now()}`,
-    };
-    setState((prev) => ({
-      ...prev,
-      sessions: [newSession, ...prev.sessions],
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          icon: 'calendar_today',
-          accent: 'primary',
-          text: `Scheduled "${newSession.title}" with ${newSession.partnerOrCircle}`,
-          timestamp: 'Just now',
-        },
-        ...prev.activities,
-      ],
-    }));
-    pushToast('success', 'Session scheduled', `${newSession.title} · ${newSession.dateLabel}`);
+  const handleCreateSession = async (payload: CreateSessionFormPayload) => {
+    if (isDemoMode) {
+      const newSession: LearningSession = {
+        id: `sess-${Date.now()}`,
+        title: payload.title,
+        status: 'Confirmed',
+        dateLabel: formatRelativeDate(payload.scheduledDate),
+        scheduledDateIso: payload.scheduledDate,
+        startTime: payload.startTime,
+        endTime: payload.endTime,
+        timeRange: `${payload.startTime} – ${payload.endTime}`,
+        contextLabel: `${payload.partnerOrCircle} · ${payload.sessionType} · ${payload.location}`,
+        location: payload.location,
+        durationHours: payload.durationHours,
+        partnerOrCircle: payload.partnerOrCircle,
+        circleId: payload.circleId,
+        connectionId: payload.connectionId,
+        type: payload.sessionType,
+        agenda: payload.agenda,
+        feedbackSubmitted: false,
+      };
+      setState((prev) => ({
+        ...prev,
+        sessions: [newSession, ...prev.sessions],
+      }));
+      pushToast('success', 'Session scheduled', `${newSession.title} · ${newSession.dateLabel}`);
+      return;
+    }
+
+    await sessionService.create({
+      topic: payload.title,
+      agenda: payload.agenda,
+      sessionType: payload.sessionType === 'Skill Circle' ? 'circle' : 'connection',
+      circleId: payload.sessionType === 'Skill Circle' ? payload.circleId : undefined,
+      connectionId: payload.sessionType === '1:1 Exchange' ? payload.connectionId : undefined,
+      scheduledDate: payload.scheduledDate,
+      startTime: payload.startTime,
+      endTime: payload.endTime,
+      durationHours: payload.durationHours,
+      location: payload.location,
+    });
+    await refreshLive();
+    pushToast('success', 'Session scheduled', `${payload.title} · ${payload.scheduledDate}`);
   };
 
-  const handleCompleteSession = (sessionId: string) => {
+  const handleConfirmSession = async (sessionId: string) => {
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) =>
+          s.id === sessionId ? { ...s, status: 'Confirmed' } : s,
+        ),
+      }));
+      pushToast('success', 'Session confirmed', 'Marked as confirmed.');
+      return;
+    }
+
+    try {
+      await sessionService.updateStatus(sessionId, 'confirmed');
+      await refreshLive();
+      pushToast('success', 'Session confirmed', 'Participants can now prepare for this session.');
+    } catch (err) {
+      pushToast('error', 'Update failed', getErrorMessage(err, 'Unable to confirm session.'));
+    }
+  };
+
+  const handleCompleteSession = async (sessionId: string, completionSummary?: string) => {
     const session = state.sessions.find((s) => s.id === sessionId);
     if (!session || session.status === 'Completed') return;
-    setState((prev) => ({
-      ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id === sessionId ? { ...s, status: 'Completed' } : s,
-      ),
-      sessionsCompletedCount: prev.sessionsCompletedCount + 1,
-      learningHoursCount: Math.round((prev.learningHoursCount + session.durationHours) * 100) / 100,
-      activities: [
-        {
-          id: `act-${Date.now()}`,
-          icon: 'check_circle',
-          accent: 'tertiary',
-          text: `Completed "${session.title}" (+${session.durationHours}h logged)`,
-          timestamp: 'Just now',
-        },
-        ...prev.activities,
-      ],
-    }));
-    pushToast('success', 'Session completed', `Logged ${session.durationHours}h to your learning progress.`);
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) =>
+          s.id === sessionId ? { ...s, status: 'Completed' } : s,
+        ),
+        sessionsCompletedCount: prev.sessionsCompletedCount + 1,
+        learningHoursCount: Math.round((prev.learningHoursCount + session.durationHours) * 100) / 100,
+      }));
+      pushToast(
+        'success',
+        'Session completed',
+        `Logged ${session.durationHours}h to your learning progress.`,
+      );
+      return;
+    }
+
+    try {
+      await sessionService.updateStatus(sessionId, 'completed', completionSummary);
+      await refreshLive();
+      pushToast(
+        'success',
+        'Session completed',
+        `Logged ${session.durationHours}h. Peer feedback is now unlocked.`,
+      );
+    } catch (err) {
+      pushToast('error', 'Update failed', getErrorMessage(err, 'Unable to complete session.'));
+    }
   };
 
-  const handleCancelSession = (sessionId: string) => {
+  const handleCancelSession = async (sessionId: string) => {
     const session = state.sessions.find((s) => s.id === sessionId);
-    setState((prev) => ({
-      ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id === sessionId ? { ...s, status: 'Cancelled' } : s,
-      ),
-    }));
-    if (session) pushToast('warning', 'Session cancelled', session.title);
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) =>
+          s.id === sessionId ? { ...s, status: 'Cancelled' } : s,
+        ),
+      }));
+      if (session) pushToast('warning', 'Session cancelled', session.title);
+      return;
+    }
+
+    try {
+      await sessionService.updateStatus(sessionId, 'cancelled');
+      await refreshLive();
+      if (session) pushToast('warning', 'Session cancelled', session.title);
+    } catch (err) {
+      pushToast('error', 'Cancel failed', getErrorMessage(err, 'Unable to cancel session.'));
+    }
+  };
+
+  const handleRecordSessionProgress = async (
+    sessionId: string,
+    summary: string,
+    skillsPracticed: string[],
+  ) => {
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        sessions: prev.sessions.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                progressNotes: [
+                  {
+                    id: `pn-${Date.now()}`,
+                    authorName: prev.profile.name,
+                    summary,
+                    skillsPracticed,
+                    recordedAt: 'Just now',
+                  },
+                  ...(s.progressNotes ?? []),
+                ],
+              }
+            : s,
+        ),
+      }));
+      pushToast('success', 'Progress logged', 'Added session takeaway.');
+      return;
+    }
+
+    await sessionService.recordProgress(sessionId, summary, skillsPracticed);
+    await refreshLive();
+    pushToast('success', 'Progress logged', 'Saved session progress note.');
   };
 
   // Progress Actions
-  const handleToggleMilestone = (trackId: string, milestoneId: string) => {
-    setState((prev) => ({
-      ...prev,
-      skillTracks: prev.skillTracks.map((track) => {
-        if (track.id !== trackId) return track;
-        const nextMilestones = track.milestones.map((m) =>
-          m.id === milestoneId ? { ...m, done: !m.done } : m,
-        );
-        return {
-          ...track,
-          milestones: nextMilestones,
-          percent: calculateTrackPercent(nextMilestones),
-        };
-      }),
-    }));
+  const handleToggleMilestone = async (trackId: string, milestoneId: string) => {
+    const track = state.skillTracks.find((t) => t.id === trackId);
+    const milestone = track?.milestones.find((m) => m.id === milestoneId);
+    if (!track || !milestone) return;
+
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        skillTracks: prev.skillTracks.map((t) => {
+          if (t.id !== trackId) return t;
+          const nextMilestones = t.milestones.map((m) =>
+            m.id === milestoneId ? { ...m, done: !m.done } : m,
+          );
+          return {
+            ...t,
+            milestones: nextMilestones,
+            percent: calculateTrackPercent(nextMilestones),
+          };
+        }),
+      }));
+      return;
+    }
+
+    try {
+      await progressService.toggleMilestone(trackId, milestoneId, !milestone.done);
+      await refreshLive();
+    } catch (err) {
+      pushToast('error', 'Update failed', getErrorMessage(err, 'Unable to update milestone.'));
+    }
   };
 
-  const handleAddTrack = (name: string, accent: SkillTrack['accent'], milestones: string[]) => {
-    const newTrack: SkillTrack = {
-      id: `track-${Date.now()}`,
-      name,
-      accent,
-      percent: 0,
-      milestones: milestones.map((label, idx) => ({
-        id: `m-${Date.now()}-${idx}`,
-        label,
-        done: false,
-      })),
-    };
-    setState((prev) => ({
-      ...prev,
-      skillTracks: [...prev.skillTracks, newTrack],
-    }));
-    pushToast('success', 'Skill track created', `Tracking ${milestones.length} milestones for ${name}.`);
+  const handleAddTrack = async (
+    name: string,
+    accent: SkillTrack['accent'],
+    milestones: string[],
+  ) => {
+    if (isDemoMode) {
+      const newTrack: SkillTrack = {
+        id: `track-${Date.now()}`,
+        name,
+        accent,
+        percent: 0,
+        milestones: milestones.map((label, idx) => ({
+          id: `m-${Date.now()}-${idx}`,
+          label,
+          done: false,
+        })),
+      };
+      setState((prev) => ({
+        ...prev,
+        skillTracks: [...prev.skillTracks, newTrack],
+      }));
+      pushToast('success', 'Skill track created', `Tracking ${milestones.length} milestones for ${name}.`);
+      return;
+    }
+
+    await progressService.createTrack({ skillName: name, accent, milestones });
+    await refreshLive();
+    pushToast('success', 'Skill track created', `Saved ${name} with ${milestones.length} milestones.`);
+  };
+
+  const handleDeleteTrack = async (trackId: string) => {
+    if (isDemoMode) {
+      setState((prev) => ({
+        ...prev,
+        skillTracks: prev.skillTracks.filter((t) => t.id !== trackId),
+      }));
+      pushToast('info', 'Track deleted', 'Removed skill track.');
+      return;
+    }
+
+    try {
+      await progressService.deleteTrack(trackId);
+      await refreshLive();
+      pushToast('info', 'Track deleted', 'Removed skill track.');
+    } catch (err) {
+      pushToast('error', 'Delete failed', getErrorMessage(err, 'Unable to delete track.'));
+    }
   };
 
   // Feedback Actions
-  const handleSubmitFeedback = (payload: {
-    sessionTitle: string;
-    partnerName: string;
-    rating: number;
-    comment: string;
-  }) => {
-    setState((prev) => {
-      const nextEntries = [
-        {
-          id: `fb-${Date.now()}`,
-          fromName: prev.profile.name,
-          fromRole: `Feedback to ${payload.partnerName}`,
-          sessionTitle: payload.sessionTitle,
-          rating: payload.rating,
-          comment: payload.comment,
-          date: 'Just now',
-          direction: 'given' as const,
-        },
-        ...prev.feedbackEntries,
-      ];
-      return {
-        ...prev,
-        feedbackEntries: nextEntries,
-        avgPeerRating: calculateAverageRating(nextEntries, prev.avgPeerRating),
-        sessions: prev.sessions.map((s) =>
-          s.title === payload.sessionTitle ? { ...s, feedbackSubmitted: true } : s,
-        ),
-        activities: [
+  const handleSubmitFeedback = async (payload: FeedbackSubmissionPayload) => {
+    if (isDemoMode) {
+      setState((prev) => {
+        const nextEntries = [
           {
-            id: `act-${Date.now()}`,
-            icon: 'star',
-            accent: 'primary',
-            text: `Submitted ${payload.rating.toFixed(1)} peer feedback for ${payload.sessionTitle}`,
-            timestamp: 'Just now',
+            id: `fb-${Date.now()}`,
+            fromName: prev.profile.name,
+            fromRole: `Feedback to ${payload.partnerName}`,
+            sessionId: payload.sessionId,
+            sessionTitle: payload.sessionTitle,
+            rating: payload.rating,
+            comment: payload.comment,
+            date: 'Just now',
+            direction: 'given' as const,
           },
-          ...prev.activities,
-        ],
-      };
+          ...prev.feedbackEntries,
+        ];
+        return {
+          ...prev,
+          feedbackEntries: nextEntries,
+          avgPeerRating: calculateAverageRating(nextEntries, prev.avgPeerRating),
+          sessions: prev.sessions.map((s) =>
+            s.id === payload.sessionId ? { ...s, feedbackSubmitted: true } : s,
+          ),
+        };
+      });
+      pushToast('success', 'Feedback submitted', `Thank you for reviewing ${payload.sessionTitle}.`);
+      return;
+    }
+
+    if (!payload.toUserId) {
+      throw new Error('Select a peer participant from this session to review.');
+    }
+
+    await feedbackService.submit({
+      sessionId: payload.sessionId,
+      toUserId: payload.toUserId,
+      rating: payload.rating,
+      comment: payload.comment,
     });
-    pushToast('success', 'Feedback submitted', `Thank you for reviewing ${payload.sessionTitle}.`);
+    await refreshLive();
+    pushToast('success', 'Feedback submitted', `Saved your review for ${payload.partnerName}.`);
   };
 
   // Notifications & Settings
@@ -657,18 +1305,46 @@ export default function App() {
     navigateTab(item.targetTab);
   };
 
-  const handleUpdateSettings = (partial: Partial<AppSettings>) => {
+  const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
+    const nextPrefs: AppSettings = { ...uiPrefs, ...partial };
+    setUiPrefs(nextPrefs);
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, ...partial },
     }));
+
+    if (!isDemoMode && user && typeof partial.publicDirectory === 'boolean') {
+      try {
+        const res = await profileService.updateMe({ publicDirectory: partial.publicDirectory });
+        updateAuthUser(res.profile);
+        pushToast(
+          'success',
+          'Directory visibility updated',
+          partial.publicDirectory
+            ? 'Your profile is now discoverable by classmates.'
+            : 'Your profile is now hidden from Campus Discovery.',
+        );
+      } catch (err) {
+        pushToast('error', 'Save failed', getErrorMessage(err, 'Unable to update directory visibility.'));
+      }
+    }
+  };
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    if (isDemoMode) {
+      pushToast('info', 'Demo mode', 'Sign in with a real account to update your password.');
+      return;
+    }
+    await authService.changePassword(currentPassword, newPassword);
+    pushToast('success', 'Password updated', 'Your password was changed and your session refreshed.');
   };
 
   const handleResetDemoData = () => {
-    setState(INITIAL_STATE);
+    if (!isDemoMode) return;
+    setState({ ...INITIAL_STATE, settings: { ...INITIAL_STATE.settings, ...uiPrefs } });
     setSimulateError(false);
     setSelectedCircleId(null);
-    pushToast('info', 'Demo data restored', 'All CampusCircle sample records were reset.');
+    pushToast('info', 'Demo data restored', 'Offline sample records were reset.');
   };
 
   const handleGlobalSearchSubmit = () => {
@@ -688,16 +1364,33 @@ export default function App() {
   const selectedSession = state.sessions.find((s) => s.id === selectedSessionId) ?? null;
   const selectedCircle = state.circles.find((c) => c.id === selectedCircleId) ?? null;
 
+  // Initial session restoration loader for protected routes
+  if (authLoading && route === 'app') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-light-background dark:bg-dark-background p-gutter-lg">
+        <div className="w-full max-w-lg">
+          <LoadingState label="Restoring your CampusCircle student session..." />
+        </div>
+      </div>
+    );
+  }
+
   // Render Public Pages (Landing / Login / Register)
   if (route === 'landing') {
     return (
       <>
         <LandingPage
-          onNavigateLogin={() => setRoute('login')}
-          onNavigateRegister={() => setRoute('register')}
+          onNavigateLogin={() => {
+            exitDemoMode();
+            setRoute('login');
+          }}
+          onNavigateRegister={() => {
+            exitDemoMode();
+            setRoute('register');
+          }}
           onEnterDemoDashboard={handleDemoSignIn}
-          darkMode={state.settings.darkMode}
-          onToggleDarkMode={() => handleUpdateSettings({ darkMode: !state.settings.darkMode })}
+          darkMode={uiPrefs.darkMode}
+          onToggleDarkMode={() => handleUpdateSettings({ darkMode: !uiPrefs.darkMode })}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
@@ -708,7 +1401,7 @@ export default function App() {
     return (
       <>
         <LoginPage
-          onSuccess={handleLoginSuccess}
+          onLogin={handleLogin}
           onDemoSignIn={handleDemoSignIn}
           onGoRegister={() => setRoute('register')}
           onGoLanding={() => setRoute('landing')}
@@ -722,7 +1415,7 @@ export default function App() {
     return (
       <>
         <RegisterPage
-          onSuccess={handleRegisterSuccess}
+          onRegister={handleRegister}
           onGoLogin={() => setRoute('login')}
           onGoLanding={() => setRoute('landing')}
         />
@@ -731,7 +1424,7 @@ export default function App() {
     );
   }
 
-  // Render Authenticated Student Workspace
+  // Render Authenticated Student Workspace (Live MongoDB or explicit Offline Demo Mode)
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
       <Sidebar
@@ -754,6 +1447,36 @@ export default function App() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
+        {isDemoMode && (
+          <div className="bg-light-secondary-container/70 dark:bg-dark-secondary-container/40 border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-md lg:px-gutter-lg py-2 flex flex-wrap items-center justify-between gap-gutter-sm">
+            <p className="font-body text-body-sm text-light-on-secondary-container dark:text-dark-on-secondary-container">
+              <strong className="font-semibold">Offline Demo Mode</strong> — viewing sample Microtek College data. Changes are not saved to MongoDB.
+            </p>
+            <div className="flex items-center gap-gutter-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  exitDemoMode();
+                  setRoute('login');
+                }}
+                className="px-gutter-sm py-1 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm cursor-pointer"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exitDemoMode();
+                  setRoute('register');
+                }}
+                className="px-gutter-sm py-1 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-label text-label-sm cursor-pointer"
+              >
+                Create Account
+              </button>
+            </div>
+          </div>
+        )}
+
         <TopHeader
           searchQuery={globalSearch}
           onSearchChange={setGlobalSearch}
@@ -767,145 +1490,165 @@ export default function App() {
         />
 
         <main className="max-w-7xl w-full mx-auto px-gutter-md lg:px-gutter-lg py-gutter-lg">
-          {activeTab === 'dashboard' && (
-            <DashboardView
-              state={state}
-              onNavigateTab={navigateTab}
-              onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
-              onSendRequest={handleSendRequest}
-              onAcceptRequest={handleAcceptRequest}
-              onOpenCircle={handleOpenCircle}
-              onOpenSession={(session) => setSelectedSessionId(session.id)}
-              onOpenScheduleModal={handleOpenScheduleModal}
-            />
-          )}
-
-          {activeTab === 'discover' && (
-            <DiscoverStudentsView
-              peers={state.peers}
-              initialSearch={globalSearch}
-              simulateError={simulateError}
-              onClearSimulatedError={() => setSimulateError(false)}
-              onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
-              onSendRequest={handleSendRequest}
-              onAcceptRequest={handleAcceptRequest}
-              onScheduleWithPeer={(peerName) => handleOpenScheduleModal(peerName)}
-            />
-          )}
-
-          {activeTab === 'skills' && (
-            <MySkillsView
-              teachSkills={state.teachSkills}
-              learnSkills={state.learnSkills}
-              onAddSkill={handleAddSkill}
-              onUpdateSkill={handleUpdateSkill}
-              onDeleteSkill={handleDeleteSkill}
-            />
-          )}
-
-          {activeTab === 'connections' && (
-            <ConnectionsView
-              peers={state.peers}
-              onAcceptRequest={handleAcceptRequest}
-              onDeclineRequest={handleDeclineRequest}
-              onCancelRequest={handleCancelRequest}
-              onRemoveConnection={handleRemoveConnection}
-              onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
-              onScheduleWithPeer={(peerName) => handleOpenScheduleModal(peerName)}
-              onGoDiscover={() => navigateTab('discover')}
-            />
-          )}
-
-          {activeTab === 'circles' &&
-            (selectedCircle ? (
-              <CircleDetailsView
-                circle={selectedCircle}
-                peers={state.peers}
-                sessions={state.sessions}
-                onBack={() => setSelectedCircleId(null)}
-                onToggleJoinCircle={handleToggleJoinCircle}
-                onInvitePeer={handleInvitePeerToCircle}
-                onAddNote={handleAddCircleNote}
-                onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
-                onOpenSession={(session) => setSelectedSessionId(session.id)}
-                onScheduleCircleSession={(circleName) => handleOpenScheduleModal(circleName)}
-              />
-            ) : (
-              <SkillCirclesView
-                circles={state.circles}
-                initialSearch={globalSearch}
-                simulateError={simulateError}
-                onClearSimulatedError={() => setSimulateError(false)}
-                onOpenCircle={handleOpenCircle}
-                onToggleJoinCircle={handleToggleJoinCircle}
-                onCreateCircle={handleCreateCircle}
-              />
-            ))}
-
-          {activeTab === 'sessions' && (
-            <SessionsView
-              sessions={state.sessions}
-              onOpenSession={(session) => setSelectedSessionId(session.id)}
-              onOpenScheduleModal={() => handleOpenScheduleModal()}
-              onCompleteSession={handleCompleteSession}
-              onOpenFeedback={(sessionTitle) => {
-                setPreselectedFeedbackSession(sessionTitle);
-                navigateTab('feedback');
+          {!isDemoMode && workspaceLoading ? (
+            <LoadingState label="Loading your Microtek College workspace..." />
+          ) : !isDemoMode && workspaceError ? (
+            <ErrorState
+              title={workspaceError.title}
+              message={workspaceError.message}
+              onRetry={() => {
+                if (user) void loadLiveWorkspace(user, true);
               }}
             />
-          )}
+          ) : (
+            <>
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  state={state}
+                  onNavigateTab={navigateTab}
+                  onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
+                  onSendRequest={handleSendRequest}
+                  onAcceptRequest={handleAcceptRequest}
+                  onOpenCircle={handleOpenCircle}
+                  onOpenSession={(session) => setSelectedSessionId(session.id)}
+                  onOpenScheduleModal={handleOpenScheduleModal}
+                />
+              )}
 
-          {activeTab === 'progress' && (
-            <ProgressView
-              sessionsCompletedCount={state.sessionsCompletedCount}
-              learningHoursCount={state.learningHoursCount}
-              avgPeerRating={state.avgPeerRating}
-              skillTracks={state.skillTracks}
-              completedSessions={state.sessions.filter((s) => s.status === 'Completed')}
-              onToggleMilestone={handleToggleMilestone}
-              onAddTrack={handleAddTrack}
-            />
-          )}
+              {activeTab === 'discover' && (
+                <DiscoverStudentsView
+                  peers={state.peers}
+                  initialSearch={globalSearch}
+                  simulateError={isDemoMode && simulateError}
+                  onClearSimulatedError={() => setSimulateError(false)}
+                  onRefresh={!isDemoMode ? refreshLive : undefined}
+                  onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
+                  onSendRequest={handleSendRequest}
+                  onAcceptRequest={handleAcceptRequest}
+                  onScheduleWithPeer={(peerName) => handleOpenScheduleModal(peerName)}
+                />
+              )}
 
-          {activeTab === 'feedback' && (
-            <FeedbackView
-              entries={state.feedbackEntries}
-              avgPeerRating={state.avgPeerRating}
-              sessions={state.sessions}
-              preselectedSessionTitle={preselectedFeedbackSession}
-              onClearPreselectedSession={() => setPreselectedFeedbackSession(undefined)}
-              onSubmitFeedback={handleSubmitFeedback}
-            />
-          )}
+              {activeTab === 'skills' && (
+                <MySkillsView
+                  teachSkills={state.teachSkills}
+                  learnSkills={state.learnSkills}
+                  onAddSkill={handleAddSkill}
+                  onUpdateSkill={handleUpdateSkill}
+                  onDeleteSkill={handleDeleteSkill}
+                />
+              )}
 
-          {activeTab === 'profile' && (
-            <ProfileView
-              profile={state.profile}
-              teachSkills={state.teachSkills}
-              learnSkills={state.learnSkills}
-              onSaveProfile={handleSaveProfile}
-              onNavigateSkills={() => navigateTab('skills')}
-            />
-          )}
+              {activeTab === 'connections' && (
+                <ConnectionsView
+                  peers={state.peers}
+                  onAcceptRequest={handleAcceptRequest}
+                  onDeclineRequest={handleDeclineRequest}
+                  onCancelRequest={handleCancelRequest}
+                  onRemoveConnection={handleRemoveConnection}
+                  onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
+                  onScheduleWithPeer={(peerName) => handleOpenScheduleModal(peerName)}
+                  onGoDiscover={() => navigateTab('discover')}
+                />
+              )}
 
-          {activeTab === 'settings' && (
-            <SettingsView
-              settings={state.settings}
-              simulateError={simulateError}
-              onUpdateSettings={handleUpdateSettings}
-              onToggleSimulateError={() => {
-                setSimulateError((prev) => !prev);
-                pushToast(
-                  'info',
-                  !simulateError ? 'Error preview enabled' : 'Error preview disabled',
-                  'Check Discover Students or Skill Circles to inspect the error state.',
-                );
-              }}
-              onResetDemoData={handleResetDemoData}
-              onPasswordUpdated={() =>
-                pushToast('success', 'Password validated', 'Ready to submit once backend auth is connected.')
-              }
-            />
+              {activeTab === 'circles' &&
+                (selectedCircle ? (
+                  <CircleDetailsView
+                    circle={selectedCircle}
+                    peers={state.peers}
+                    sessions={state.sessions}
+                    onBack={() => setSelectedCircleId(null)}
+                    onToggleJoinCircle={handleToggleJoinCircle}
+                    onRespondInvitation={handleRespondCircleInvitation}
+                    onCompleteCircle={handleCompleteCircle}
+                    onInvitePeer={handleInvitePeerToCircle}
+                    onAddNote={handleAddCircleNote}
+                    onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
+                    onOpenSession={(session) => setSelectedSessionId(session.id)}
+                    onScheduleCircleSession={(circleName) => handleOpenScheduleModal(circleName)}
+                  />
+                ) : (
+                  <SkillCirclesView
+                    circles={state.circles}
+                    initialSearch={globalSearch}
+                    simulateError={isDemoMode && simulateError}
+                    onClearSimulatedError={() => setSimulateError(false)}
+                    onOpenCircle={handleOpenCircle}
+                    onToggleJoinCircle={handleToggleJoinCircle}
+                    onRespondInvitation={handleRespondCircleInvitation}
+                    onCreateCircle={handleCreateCircle}
+                  />
+                ))}
+
+              {activeTab === 'sessions' && (
+                <SessionsView
+                  sessions={state.sessions}
+                  onOpenSession={(session) => setSelectedSessionId(session.id)}
+                  onOpenScheduleModal={() => handleOpenScheduleModal()}
+                  onConfirmSession={handleConfirmSession}
+                  onCompleteSession={(id) => void handleCompleteSession(id)}
+                  onOpenFeedback={(sessionId) => {
+                    setPreselectedFeedbackSessionId(sessionId);
+                    navigateTab('feedback');
+                  }}
+                />
+              )}
+
+              {activeTab === 'progress' && (
+                <ProgressView
+                  sessionsCompletedCount={state.sessionsCompletedCount}
+                  learningHoursCount={state.learningHoursCount}
+                  avgPeerRating={state.avgPeerRating}
+                  skillTracks={state.skillTracks}
+                  completedSessions={state.sessions.filter((s) => s.status === 'Completed')}
+                  onToggleMilestone={handleToggleMilestone}
+                  onAddTrack={handleAddTrack}
+                  onDeleteTrack={handleDeleteTrack}
+                />
+              )}
+
+              {activeTab === 'feedback' && (
+                <FeedbackView
+                  currentUserId={state.profile.id}
+                  entries={state.feedbackEntries}
+                  avgPeerRating={state.avgPeerRating}
+                  sessions={state.sessions}
+                  preselectedSessionId={preselectedFeedbackSessionId}
+                  onClearPreselectedSession={() => setPreselectedFeedbackSessionId(undefined)}
+                  onSubmitFeedback={handleSubmitFeedback}
+                />
+              )}
+
+              {activeTab === 'profile' && (
+                <ProfileView
+                  profile={state.profile}
+                  teachSkills={state.teachSkills}
+                  learnSkills={state.learnSkills}
+                  onSaveProfile={handleSaveProfile}
+                  onNavigateSkills={() => navigateTab('skills')}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsView
+                  settings={state.settings}
+                  isDemoMode={isDemoMode}
+                  simulateError={simulateError}
+                  onUpdateSettings={handleUpdateSettings}
+                  onToggleSimulateError={() => {
+                    setSimulateError((prev) => !prev);
+                    pushToast(
+                      'info',
+                      !simulateError ? 'Error preview enabled' : 'Error preview disabled',
+                      'Check Discover Students or Skill Circles to inspect the error state.',
+                    );
+                  }}
+                  onResetDemoData={handleResetDemoData}
+                  onChangePassword={handleChangePassword}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
@@ -923,10 +1666,12 @@ export default function App() {
       <SessionDetailModal
         session={selectedSession}
         onClose={() => setSelectedSessionId(null)}
+        onConfirmSession={handleConfirmSession}
         onCompleteSession={handleCompleteSession}
         onCancelSession={handleCancelSession}
-        onOpenFeedback={(sessionTitle) => {
-          setPreselectedFeedbackSession(sessionTitle);
+        onRecordProgress={handleRecordSessionProgress}
+        onOpenFeedback={(sessionId) => {
+          setPreselectedFeedbackSessionId(sessionId);
           navigateTab('feedback');
         }}
       />
@@ -942,5 +1687,23 @@ export default function App() {
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
+  );
+}
+
+export default function App() {
+  const [expiredHandler, setExpiredHandler] = useState<(() => void) | null>(null);
+
+  const handleBindSessionExpired = useCallback((cb: () => void) => {
+    setExpiredHandler(() => cb);
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    expiredHandler?.();
+  }, [expiredHandler]);
+
+  return (
+    <AuthProvider onSessionExpired={handleSessionExpired}>
+      <CampusCircleWorkspace onBindSessionExpired={handleBindSessionExpired} />
+    </AuthProvider>
   );
 }

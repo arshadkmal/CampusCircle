@@ -107,27 +107,45 @@ export const updateSkillSchema = z.object({
   description: z.string().trim().max(400).optional(),
 });
 
+const emptyToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
 // 4. Discovery
 export const discoverStudentsQuerySchema = z.object({
-  q: z.string().trim().max(100).optional(),
-  college: z.string().trim().max(120).optional(),
-  course: courseEnum.optional(),
-  skill: z.string().trim().max(80).optional(),
-  skillType: skillTypeEnum.optional().default('teach'),
-  proficiency: proficiencyEnum.optional(),
-  day: dayEnum.optional(),
-  sortBy: z.enum(['rating', 'sessions', 'newest']).optional().default('rating'),
-  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
-  page: z.coerce.number().int().min(1).max(100).optional().default(1),
+  q: z.preprocess(emptyToUndefined, z.string().trim().max(100).optional()),
+  college: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
+  course: z.preprocess(emptyToUndefined, courseEnum.optional()),
+  skill: z.preprocess(emptyToUndefined, z.string().trim().max(80).optional()),
+  skillType: z.preprocess(emptyToUndefined, skillTypeEnum.optional().default('teach')),
+  proficiency: z.preprocess(emptyToUndefined, proficiencyEnum.optional()),
+  day: z.preprocess(emptyToUndefined, dayEnum.optional()),
+  sortBy: z.preprocess(
+    emptyToUndefined,
+    z.enum(['rating', 'sessions', 'newest']).optional().default('rating'),
+  ),
+  limit: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(50).optional().default(20),
+  ),
+  page: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(100).optional().default(1),
+  ),
 });
 
 // 5. Matching
 export const matchingQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(30).optional().default(10),
-  sameCollegeOnly: z
-    .enum(['true', 'false'])
-    .optional()
-    .transform((v) => v === 'true'),
+  limit: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(30).optional().default(10),
+  ),
+  sameCollegeOnly: z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((v) => v === 'true'),
+  ),
 });
 
 // 6. Connections (sender -> receiver)

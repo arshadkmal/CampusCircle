@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { AvailabilitySlot, SkillItem, UserProfile } from '../types';
 import {
@@ -11,7 +11,7 @@ interface ProfileViewProps {
   profile: UserProfile;
   teachSkills: SkillItem[];
   learnSkills: SkillItem[];
-  onSaveProfile: (updated: UserProfile) => void;
+  onSaveProfile: (updated: UserProfile) => Promise<void> | void;
   onNavigateSkills: () => void;
 }
 
@@ -24,6 +24,11 @@ export function ProfileView({
 }: ProfileViewProps) {
   const [form, setForm] = useState<UserProfile>(profile);
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setForm(profile);
+  }, [profile]);
 
   const completion = calculateProfileCompletion(form, teachSkills, learnSkills);
 
@@ -36,7 +41,7 @@ export function ProfileView({
     }));
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const validation = validateProfileForm({
       name: form.name,
@@ -50,15 +55,21 @@ export function ProfileView({
       return;
     }
     setErrors({});
-    onSaveProfile({
-      ...form,
-      name: form.name.trim(),
-      major: form.major.trim(),
-      university: form.university.trim(),
-      email: form.email.trim(),
-      bio: form.bio.trim(),
-      shortRole: `${form.major.trim()} · ${form.year}`,
-    });
+    setSaving(true);
+    try {
+      await onSaveProfile({
+        ...form,
+        name: form.name.trim(),
+        major: form.major.trim(),
+        university: form.university.trim(),
+        email: form.email.trim(),
+        avatarUrl: form.avatarUrl.trim(),
+        bio: form.bio.trim(),
+        shortRole: `${form.major.trim()} · ${form.year}`,
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -134,14 +145,12 @@ export function ProfileView({
                 id="profile-email"
                 type="email"
                 value={form.email}
-                onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
-                className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+                readOnly
+                className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-not-allowed"
               />
-              {errors.email && (
-                <p role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error mt-1">
-                  {errors.email}
-                </p>
-              )}
+              <p className="font-body text-body-sm text-light-outline dark:text-dark-outline mt-1">
+                Registered college email (read-only)
+              </p>
             </div>
 
             <div>
@@ -230,6 +239,23 @@ export function ProfileView({
                 <option value="In-person Only">In-person Only</option>
                 <option value="Online Only">Online Only</option>
               </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="profile-avatar-url"
+                className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
+              >
+                Profile Image URL (Optional)
+              </label>
+              <input
+                id="profile-avatar-url"
+                type="text"
+                value={form.avatarUrl}
+                onChange={(e) => setForm((p) => ({ ...p, avatarUrl: e.target.value }))}
+                placeholder="/images/aarav.jpg or https://..."
+                className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+              />
             </div>
           </div>
 
@@ -334,9 +360,10 @@ export function ProfileView({
             </button>
             <button
               type="submit"
-              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
+              disabled={saving}
+              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
-              Save Profile
+              {saving ? 'Saving…' : 'Save Profile'}
             </button>
           </div>
         </form>

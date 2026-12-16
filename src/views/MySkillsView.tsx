@@ -7,9 +7,9 @@ import { validateSkillForm, ValidationErrors } from '../utils/campusLogic';
 interface MySkillsViewProps {
   teachSkills: SkillItem[];
   learnSkills: SkillItem[];
-  onAddSkill: (list: 'teach' | 'learn', item: Omit<SkillItem, 'id'>) => void;
-  onUpdateSkill: (list: 'teach' | 'learn', item: SkillItem) => void;
-  onDeleteSkill: (list: 'teach' | 'learn', skillId: string) => void;
+  onAddSkill: (list: 'teach' | 'learn', item: Omit<SkillItem, 'id'>) => Promise<void> | void;
+  onUpdateSkill: (list: 'teach' | 'learn', item: SkillItem) => Promise<void> | void;
+  onDeleteSkill: (list: 'teach' | 'learn', skillId: string) => Promise<void> | void;
 }
 
 const CATEGORIES = [
@@ -40,6 +40,7 @@ export function MySkillsView({
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [description, setDescription] = useState('');
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [saving, setSaving] = useState(false);
 
   const openAddModal = (list: 'teach' | 'learn') => {
     setTargetList(list);
@@ -63,7 +64,7 @@ export function MySkillsView({
     setModalOpen(true);
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const listItems = targetList === 'teach' ? teachSkills : learnSkills;
     const validation = validateSkillForm({ name, category }, listItems, editingSkill?.id);
@@ -72,23 +73,32 @@ export function MySkillsView({
       return;
     }
 
-    if (editingSkill) {
-      onUpdateSkill(targetList, {
-        ...editingSkill,
-        name: name.trim(),
-        level,
-        category,
-        description: description.trim(),
+    setSaving(true);
+    try {
+      if (editingSkill) {
+        await onUpdateSkill(targetList, {
+          ...editingSkill,
+          name: name.trim(),
+          level,
+          category,
+          description: description.trim(),
+        });
+      } else {
+        await onAddSkill(targetList, {
+          name: name.trim(),
+          level,
+          category,
+          description: description.trim(),
+        });
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setErrors({
+        name: err instanceof Error ? err.message : 'Unable to save skill.',
       });
-    } else {
-      onAddSkill(targetList, {
-        name: name.trim(),
-        level,
-        category,
-        description: description.trim(),
-      });
+    } finally {
+      setSaving(false);
     }
-    setModalOpen(false);
   };
 
   const filterList = (items: SkillItem[]) =>
@@ -357,9 +367,10 @@ export function MySkillsView({
             <button
               type="submit"
               form="skill-editor-form"
-              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
+              disabled={saving}
+              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
-              {editingSkill ? 'Save Changes' : 'Add Skill'}
+              {saving ? 'Saving…' : editingSkill ? 'Save Changes' : 'Add Skill'}
             </button>
           </>
         }

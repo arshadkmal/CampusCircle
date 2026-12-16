@@ -95,9 +95,10 @@ test('computeCircleAfterMembershipToggle joins and activates forming circles at 
   assert.equal(afterLeave.confirmedCount, 3);
 });
 
-test('calculateAverageRating averages received reviews only', () => {
+test('calculateAverageRating averages received reviews only and defaults to 0 when empty', () => {
   const avg = calculateAverageRating(INITIAL_STATE.feedbackEntries);
   assert.equal(avg, 4.9);
+  assert.equal(calculateAverageRating([]), 0);
 });
 
 test('form validators reject invalid input and accept valid input', () => {
@@ -131,6 +132,15 @@ test('form validators reject invalid input and accept valid input', () => {
     focusSkillsRaw: '',
   });
   assert.ok(badCircle.name && badCircle.goal && badCircle.maxMembers && badCircle.location && badCircle.focusSkillsRaw);
+
+  const tooLargeCircle = validateCircleForm({
+    name: 'React Study Group',
+    goal: 'Build React components together over four weekly sessions',
+    maxMembers: 8,
+    location: 'Computer Lab 2',
+    focusSkillsRaw: 'React, TypeScript',
+  });
+  assert.ok(tooLargeCircle.maxMembers);
 
   const badSession = validateSessionForm({
     title: 'Hi',

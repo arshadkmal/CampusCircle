@@ -9,6 +9,7 @@ interface DiscoverStudentsViewProps {
   initialSearch: string;
   simulateError: boolean;
   onClearSimulatedError: () => void;
+  onRefresh?: () => Promise<void> | void;
   onOpenStudent: (peer: StudentPeer) => void;
   onSendRequest: (peerId: string) => void;
   onAcceptRequest: (peerId: string) => void;
@@ -20,12 +21,14 @@ export function DiscoverStudentsView({
   initialSearch,
   simulateError,
   onClearSimulatedError,
+  onRefresh,
   onOpenStudent,
   onSendRequest,
   onAcceptRequest,
   onScheduleWithPeer,
 }: DiscoverStudentsViewProps) {
   const [query, setQuery] = useState(initialSearch);
+  const [courseFilter, setCourseFilter] = useState('All');
   const [skillFilter, setSkillFilter] = useState('All');
   const [levelFilter, setLevelFilter] = useState<Proficiency | 'All'>('All');
   const [dayFilter, setDayFilter] = useState('All');
@@ -38,6 +41,7 @@ export function DiscoverStudentsView({
 
   const filteredPeers = filterAndSortPeers(peers, {
     query,
+    courseFilter,
     skillFilter,
     levelFilter,
     dayFilter,
@@ -46,15 +50,20 @@ export function DiscoverStudentsView({
 
   const resetFilters = () => {
     setQuery('');
+    setCourseFilter('All');
     setSkillFilter('All');
     setLevelFilter('All');
     setDayFilter('All');
     setSortBy('match');
   };
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     setIsRefreshing(true);
-    window.setTimeout(() => setIsRefreshing(false), 450);
+    try {
+      await onRefresh?.();
+    } finally {
+      setIsRefreshing(false);
+    }
   };
 
   return (
@@ -65,23 +74,24 @@ export function DiscoverStudentsView({
             Discover Students
           </h1>
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Find classmates by complementary skills, proficiency level, and campus availability.
+            Find classmates by complementary skills, proficiency level, course, and campus availability.
           </p>
         </div>
         <button
           type="button"
           onClick={handleRefresh}
-          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container cursor-pointer self-start sm:self-auto"
+          disabled={isRefreshing}
+          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container disabled:opacity-60 cursor-pointer self-start sm:self-auto"
         >
           <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
             refresh
           </span>
-          <span>Refresh Matches</span>
+          <span>{isRefreshing ? 'Refreshing…' : 'Refresh Matches'}</span>
         </button>
       </div>
 
       {/* Filters Toolbar */}
-      <section className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-gutter-sm">
+      <section className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-md grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-gutter-sm">
         <div className="relative lg:col-span-2">
           <span
             className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-light-outline dark:text-dark-outline text-title-lg pointer-events-none"
@@ -94,10 +104,22 @@ export function DiscoverStudentsView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search students by name, major, or skill"
-            placeholder="Search by name, major, or skill..."
+            placeholder="Search by name, course, or skill..."
             className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container pl-10 pr-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
           />
         </div>
+
+        <select
+          aria-label="Filter by course"
+          value={courseFilter}
+          onChange={(e) => setCourseFilter(e.target.value)}
+          className="rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-sm py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+        >
+          <option value="All">All Courses</option>
+          <option value="BCA">BCA</option>
+          <option value="MCA">MCA</option>
+          <option value="BSc IT">BSc IT</option>
+        </select>
 
         <select
           aria-label="Filter by skill taught"
@@ -138,7 +160,7 @@ export function DiscoverStudentsView({
           <option value="sessions">Sort: Most Sessions</option>
         </select>
 
-        <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+        <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
           <div className="flex items-center gap-gutter-xs">
             <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant mr-1">
               Proficiency:
@@ -169,7 +191,7 @@ export function DiscoverStudentsView({
       {simulateError ? (
         <ErrorState
           title="Could not load student directory"
-          message="Simulated network interruption is enabled in Settings. Retry to restore the local campus directory."
+          message="Simulated network interruption is enabled in Settings. Retry to restore the campus directory."
           onRetry={onClearSimulatedError}
         />
       ) : isRefreshing ? (
@@ -178,7 +200,7 @@ export function DiscoverStudentsView({
         <EmptyState
           icon="person_search"
           title="No students match your filters"
-          description="Try broadening your search query, proficiency level, or campus availability day."
+          description="Try broadening your search query, course, proficiency level, or campus availability day."
           actionLabel="Reset All Filters"
           onAction={resetFilters}
         />
@@ -206,17 +228,30 @@ export function DiscoverStudentsView({
                       </p>
                     </div>
                   </button>
-                  <span className="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-mono text-label-sm tabular-nums shrink-0">
-                    {peer.matchScore}% match
-                  </span>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-mono text-label-sm tabular-nums">
+                      {peer.matchScore}% match
+                    </span>
+                    {peer.isReciprocal && (
+                      <span className="font-label text-label-sm text-light-primary dark:text-dark-primary">
+                        Reciprocal swap
+                      </span>
+                    )}
+                  </div>
                 </header>
 
                 <div className="p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
                   <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-                    {peer.matchReasonLead}
-                    <strong className="font-semibold">{peer.matchHighlightA}</strong>
-                    {peer.matchReasonMid}
-                    <strong className="font-semibold">{peer.matchHighlightB}</strong>.
+                    {peer.matchExplanation ? (
+                      peer.matchExplanation
+                    ) : (
+                      <>
+                        {peer.matchReasonLead}
+                        <strong className="font-semibold">{peer.matchHighlightA}</strong>
+                        {peer.matchReasonMid}
+                        <strong className="font-semibold">{peer.matchHighlightB}</strong>.
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -241,7 +276,9 @@ export function DiscoverStudentsView({
 
                 <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
                   {peer.rating.toFixed(1)} rating · {peer.sessionsCompleted} sessions ·{' '}
-                  {peer.availability.slice(0, 2).join(', ')}
+                  {peer.availability.length > 0
+                    ? peer.availability.slice(0, 2).join(', ')
+                    : 'Availability not set'}
                 </p>
               </div>
 

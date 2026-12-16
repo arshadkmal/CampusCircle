@@ -25,6 +25,9 @@ router.get('/health', (_req, res) => {
       connected: db.connected,
       state: db.state,
       configured: db.configured,
+      databaseName: db.databaseName,
+      ...(db.error ? { error: db.error } : {}),
+      ...(db.diagnostics ? { diagnostics: db.diagnostics } : {}),
       collections: [
         'Users',
         'Profiles',

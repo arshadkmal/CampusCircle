@@ -173,7 +173,7 @@ export async function changeStudentPassword(
   userId: string,
   currentPassword: string,
   newPassword: string,
-): Promise<void> {
+): Promise<{ token: string; tokenType: 'Bearer'; expiresIn: string }> {
   const user = await UserModel.findById(userId).select('+passwordHash');
   if (!user) {
     throw new AppError(404, 'Student account not found.', 'NOT_FOUND');
@@ -187,6 +187,13 @@ export async function changeStudentPassword(
   user.passwordHash = await bcrypt.hash(newPassword, env.bcryptRounds);
   user.tokenVersion += 1;
   await user.save();
+
+  const token = issueAccessToken(user._id.toString(), user.tokenVersion);
+  return {
+    token,
+    tokenType: 'Bearer',
+    expiresIn: env.jwtExpiresIn,
+  };
 }
 
 export async function getAuthenticatedStudent(userId: string): Promise<Record<string, unknown>> {

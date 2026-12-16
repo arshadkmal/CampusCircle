@@ -182,105 +182,125 @@ export function DashboardView({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
-          {recommendedPeers.map((peer, idx) => (
-            <article
-              key={peer.id}
-              className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full"
-            >
-              <div className="flex flex-col gap-gutter-md">
-                <header className="flex items-start justify-between gap-gutter-xs">
+        {recommendedPeers.length === 0 ? (
+          <EmptyState
+            icon="person_search"
+            title="No peer matches yet"
+            description="Add skills you can teach and want to learn so CampusCircle can match you with BCA, MCA, and BSc IT classmates."
+            actionLabel="Manage My Skills"
+            onAction={() => onNavigateTab('skills')}
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+            {recommendedPeers.map((peer, idx) => (
+              <article
+                key={peer.id}
+                className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full"
+              >
+                <div className="flex flex-col gap-gutter-md">
+                  <header className="flex items-start justify-between gap-gutter-xs">
+                    <button
+                      type="button"
+                      onClick={() => onOpenStudent(peer)}
+                      className="flex items-center gap-gutter-sm text-left cursor-pointer group min-w-0 flex-1"
+                    >
+                      <Avatar name={peer.name} src={peer.avatarUrl} sizeClass="w-11 h-11" />
+                      <div className="min-w-0">
+                        <h3 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface group-hover:text-light-primary dark:group-hover:text-dark-primary truncate">
+                          {peer.name}
+                        </h3>
+                        <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {peer.major} · {peer.year}
+                        </p>
+                      </div>
+                    </button>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-label-sm tabular-nums shrink-0 whitespace-nowrap ${
+                        idx === 2
+                          ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
+                          : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
+                      }`}
+                    >
+                      {peer.matchScore}% match
+                    </span>
+                  </header>
+
+                  <div className="p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+                    <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
+                      {peer.matchExplanation ? (
+                        peer.matchExplanation
+                      ) : (
+                        <>
+                          {peer.matchReasonLead}
+                          <strong className="font-semibold">{peer.matchHighlightA}</strong>
+                          {peer.matchReasonMid}
+                          <strong className="font-semibold">{peer.matchHighlightB}</strong>.
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-gutter-xs">
+                    {peer.teaches[0] && (
+                      <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-sm">
+                        Teaches: {peer.teaches[0].name}
+                      </span>
+                    )}
+                    {peer.wants[0] && (
+                      <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">
+                        Wants: {peer.wants[0].name}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <footer className="flex items-center gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+                  {peer.connectionStatus === 'connected' ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenScheduleModal(peer.name)}
+                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-lg hover:opacity-90 transition-opacity cursor-pointer"
+                    >
+                      Schedule 1:1
+                    </button>
+                  ) : peer.connectionStatus === 'sent' ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('connections')}
+                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg cursor-pointer"
+                    >
+                      Request Sent
+                    </button>
+                  ) : peer.connectionStatus === 'incoming' ? (
+                    <button
+                      type="button"
+                      onClick={() => onAcceptRequest(peer.id)}
+                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-lg hover:opacity-95 cursor-pointer"
+                    >
+                      Accept Request
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSendRequest(peer.id)}
+                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 transition-opacity cursor-pointer"
+                    >
+                      Send Request
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenStudent(peer)}
-                    className="flex items-center gap-gutter-sm text-left cursor-pointer group min-w-0 flex-1"
+                    aria-label={`View profile for ${peer.name}`}
+                    className="inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
                   >
-                    <Avatar name={peer.name} src={peer.avatarUrl} sizeClass="w-11 h-11" />
-                    <div className="min-w-0">
-                      <h3 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface group-hover:text-light-primary dark:group-hover:text-dark-primary truncate">
-                        {peer.name}
-                      </h3>
-                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        {peer.major} · {peer.year}
-                      </p>
-                    </div>
+                    Profile
                   </button>
-                  <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-label-sm tabular-nums shrink-0 whitespace-nowrap ${
-                      idx === 2
-                        ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
-                        : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
-                    }`}
-                  >
-                    {peer.matchScore}% match
-                  </span>
-                </header>
-
-                <div className="p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-                  <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-                    {peer.matchReasonLead}
-                    <strong className="font-semibold">{peer.matchHighlightA}</strong>
-                    {peer.matchReasonMid}
-                    <strong className="font-semibold">{peer.matchHighlightB}</strong>.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-gutter-xs">
-                  <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-sm">
-                    Teaches: {peer.teaches[0]?.name}
-                  </span>
-                  <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">
-                    Wants: {peer.wants[0]?.name}
-                  </span>
-                </div>
-              </div>
-
-              <footer className="flex items-center gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
-                {peer.connectionStatus === 'connected' ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenScheduleModal(peer.name)}
-                    className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-lg hover:opacity-90 transition-opacity cursor-pointer"
-                  >
-                    Schedule 1:1
-                  </button>
-                ) : peer.connectionStatus === 'sent' ? (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('connections')}
-                    className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg cursor-pointer"
-                  >
-                    Request Sent
-                  </button>
-                ) : peer.connectionStatus === 'incoming' ? (
-                  <button
-                    type="button"
-                    onClick={() => onAcceptRequest(peer.id)}
-                    className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-lg hover:opacity-95 cursor-pointer"
-                  >
-                    Accept Request
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onSendRequest(peer.id)}
-                    className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 transition-opacity cursor-pointer"
-                  >
-                    Send Request
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onOpenStudent(peer)}
-                  aria-label={`View profile for ${peer.name}`}
-                  className="inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
-                >
-                  Profile
-                </button>
-              </footer>
-            </article>
-          ))}
-        </div>
+                </footer>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Active Skill Circles & Upcoming Sessions */}
@@ -327,6 +347,8 @@ export function DashboardView({
                       className={`inline-flex items-center px-gutter-sm py-gutter-xs rounded-full font-label text-label-sm ${
                         circle.status === 'Active'
                           ? 'bg-success-container text-on-success-container'
+                          : circle.status === 'Completed'
+                          ? 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
                           : 'bg-warning-container text-on-warning-container'
                       }`}
                     >
@@ -342,7 +364,7 @@ export function DashboardView({
                         <div className="flex -space-x-2">
                           {circle.memberAvatars.slice(0, 4).map((member) => (
                             <Avatar
-                              key={member.name}
+                              key={member.id || member.name}
                               name={member.name}
                               src={member.avatarUrl}
                               sizeClass="w-7 h-7"
@@ -368,7 +390,7 @@ export function DashboardView({
                           onClick={() => onOpenCircle(circle)}
                           className="font-label text-label-md text-light-primary dark:text-dark-primary hover:underline cursor-pointer shrink-0"
                         >
-                          Invite peer
+                          {circle.status === 'Forming' ? 'Invite peer' : 'View circle'}
                         </button>
                       </>
                     )}
@@ -476,38 +498,44 @@ export function DashboardView({
           </div>
 
           <div className="flex flex-col gap-gutter-md pt-gutter-xs">
-            {state.skillTracks.map((track) => {
-              const barColor =
-                track.accent === 'tertiary'
-                  ? 'bg-light-tertiary dark:bg-dark-tertiary'
-                  : track.accent === 'secondary'
-                  ? 'bg-light-secondary dark:bg-dark-secondary'
-                  : 'bg-light-primary dark:bg-dark-primary';
-              const textColor =
-                track.accent === 'tertiary'
-                  ? 'text-light-tertiary dark:text-dark-tertiary'
-                  : track.accent === 'secondary'
-                  ? 'text-light-secondary dark:text-dark-secondary'
-                  : 'text-light-primary dark:text-dark-primary';
-              return (
-                <div key={track.id} className="flex flex-col gap-gutter-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
-                      {track.name}
-                    </span>
-                    <span className={`font-mono text-label-md tabular-nums ${textColor}`}>
-                      {track.percent}%
-                    </span>
+            {state.skillTracks.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                No skill milestone tracks yet. Create a track in Progress Tracking to log milestones.
+              </p>
+            ) : (
+              state.skillTracks.map((track) => {
+                const barColor =
+                  track.accent === 'tertiary'
+                    ? 'bg-light-tertiary dark:bg-dark-tertiary'
+                    : track.accent === 'secondary'
+                    ? 'bg-light-secondary dark:bg-dark-secondary'
+                    : 'bg-light-primary dark:bg-dark-primary';
+                const textColor =
+                  track.accent === 'tertiary'
+                    ? 'text-light-tertiary dark:text-dark-tertiary'
+                    : track.accent === 'secondary'
+                    ? 'text-light-secondary dark:text-dark-secondary'
+                    : 'text-light-primary dark:text-dark-primary';
+                return (
+                  <div key={track.id} className="flex flex-col gap-gutter-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                        {track.name}
+                      </span>
+                      <span className={`font-mono text-label-md tabular-nums ${textColor}`}>
+                        {track.percent}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-200 ${barColor}`}
+                        style={{ width: `${track.percent}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-200 ${barColor}`}
-                      style={{ width: `${track.percent}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -519,32 +547,38 @@ export function DashboardView({
           </header>
 
           <div className="flex flex-col gap-gutter-md">
-            {state.activities.slice(0, 5).map((act) => {
-              const iconTone =
-                act.accent === 'tertiary'
-                  ? 'text-light-tertiary dark:text-dark-tertiary'
-                  : act.accent === 'secondary'
-                  ? 'text-light-secondary dark:text-dark-secondary'
-                  : 'text-light-primary dark:text-dark-primary';
-              return (
-                <div key={act.id} className="flex items-start gap-gutter-sm">
-                  <span
-                    className={`material-symbols-outlined text-title-lg mt-0.5 flex-shrink-0 ${iconTone}`}
-                    aria-hidden="true"
-                  >
-                    {act.icon}
-                  </span>
-                  <div>
-                    <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
-                      {act.text}
-                    </p>
-                    <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      {act.timestamp}
-                    </p>
+            {state.activities.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Your activity timeline will appear here as you connect with classmates, join Skill Circles, and complete sessions.
+              </p>
+            ) : (
+              state.activities.slice(0, 5).map((act) => {
+                const iconTone =
+                  act.accent === 'tertiary'
+                    ? 'text-light-tertiary dark:text-dark-tertiary'
+                    : act.accent === 'secondary'
+                    ? 'text-light-secondary dark:text-dark-secondary'
+                    : 'text-light-primary dark:text-dark-primary';
+                return (
+                  <div key={act.id} className="flex items-start gap-gutter-sm">
+                    <span
+                      className={`material-symbols-outlined text-title-lg mt-0.5 flex-shrink-0 ${iconTone}`}
+                      aria-hidden="true"
+                    >
+                      {act.icon}
+                    </span>
+                    <div>
+                      <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+                        {act.text}
+                      </p>
+                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {act.timestamp}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </section>

@@ -6,14 +6,16 @@ interface SessionsViewProps {
   sessions: LearningSession[];
   onOpenSession: (session: LearningSession) => void;
   onOpenScheduleModal: () => void;
+  onConfirmSession?: (sessionId: string) => void;
   onCompleteSession: (sessionId: string) => void;
-  onOpenFeedback: (sessionTitle: string) => void;
+  onOpenFeedback: (sessionId: string) => void;
 }
 
 export function SessionsView({
   sessions,
   onOpenSession,
   onOpenScheduleModal,
+  onConfirmSession,
   onCompleteSession,
   onOpenFeedback,
 }: SessionsViewProps) {
@@ -158,6 +160,15 @@ export function SessionsView({
                   </button>
 
                   <div className="flex items-center gap-gutter-sm">
+                    {session.status === 'Pending' && onConfirmSession && (
+                      <button
+                        type="button"
+                        onClick={() => onConfirmSession(session.id)}
+                        className="px-gutter-sm py-1.5 rounded bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-md hover:opacity-90 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                    )}
                     {(session.status === 'Confirmed' || session.status === 'Pending') && (
                       <button
                         type="button"
@@ -170,7 +181,7 @@ export function SessionsView({
                     {session.status === 'Completed' && !session.feedbackSubmitted && (
                       <button
                         type="button"
-                        onClick={() => onOpenFeedback(session.title)}
+                        onClick={() => onOpenFeedback(session.id)}
                         className="px-gutter-sm py-1.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-95 cursor-pointer"
                       >
                         Leave Feedback

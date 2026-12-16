@@ -129,8 +129,8 @@ export function ConnectionsView({
                 )}
 
                 <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Teaches: {peer.teaches.map((t) => t.name).join(', ')} · Wants:{' '}
-                  {peer.wants.map((w) => w.name).join(', ')}
+                  Teaches: {peer.teaches.length > 0 ? peer.teaches.map((t) => t.name).join(', ') : 'Not listed'} · Wants:{' '}
+                  {peer.wants.length > 0 ? peer.wants.map((w) => w.name).join(', ') : 'Not listed'}
                 </p>
               </div>
 

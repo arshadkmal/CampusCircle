@@ -9,7 +9,7 @@ export function requireDatabase(_req: Request, _res: Response, next: NextFunctio
       new AppError(
         503,
         status.configured
-          ? 'MongoDB connection is currently unavailable. Please verify your MONGODB_URI server.'
+          ? `MongoDB Atlas connection failed${status.error ? `: ${status.error}` : '. Please verify your MONGODB_URI credentials and Atlas Network Access.'}`
           : 'MongoDB is not configured. Set MONGODB_URI in your server environment to connect Mongoose.',
         'DATABASE_UNAVAILABLE',
       ),

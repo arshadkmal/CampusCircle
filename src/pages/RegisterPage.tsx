@@ -1,37 +1,42 @@
 import { FormEvent, useState } from 'react';
+import { ApiError } from '../services/api';
+import { AcademicYear, CourseName } from '../types';
 import { validateRegisterForm, ValidationErrors } from '../utils/campusLogic';
 
 export interface RegisterPayload {
   name: string;
   email: string;
-  major: string;
-  year: string;
+  password: string;
+  major: CourseName;
+  year: AcademicYear;
   university: string;
   initialTeachSkill: string;
   initialLearnSkill: string;
 }
 
 interface RegisterPageProps {
-  onSuccess: (payload: RegisterPayload) => void;
+  onRegister: (payload: RegisterPayload) => Promise<void>;
   onGoLogin: () => void;
   onGoLanding: () => void;
 }
 
-export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPageProps) {
+export function RegisterPage({ onRegister, onGoLogin, onGoLanding }: RegisterPageProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [university, setUniversity] = useState('Microtek College');
-  const [major, setMajor] = useState('BCA');
-  const [year, setYear] = useState('2nd Year');
+  const [major, setMajor] = useState<CourseName>('BCA');
+  const [year, setYear] = useState<AcademicYear>('2nd Year');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [initialTeachSkill, setInitialTeachSkill] = useState('');
   const [initialLearnSkill, setInitialLearnSkill] = useState('');
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [apiError, setApiError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setApiError('');
     const validation = validateRegisterForm({
       name,
       email,
@@ -46,18 +51,26 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
     }
     setErrors({});
     setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
-      onSuccess({
+    try {
+      await onRegister({
         name: name.trim(),
         email: email.trim(),
-        major: major.trim(),
+        password,
+        major,
         year,
         university: university.trim() || 'Microtek College',
         initialTeachSkill: initialTeachSkill.trim(),
         initialLearnSkill: initialLearnSkill.trim(),
       });
-    }, 220);
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to create your account right now. Please try again.';
+      setApiError(message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -97,6 +110,15 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
               Set up your course details and starter skills to match with BCA, MCA, and BSc IT classmates.
             </p>
           </div>
+
+          {apiError && (
+            <div
+              role="alert"
+              className="p-gutter-md rounded border border-light-error/40 dark:border-dark-error/40 bg-light-error-container/50 dark:bg-dark-error-container/40 text-light-on-error-container dark:text-dark-on-error-container font-body text-body-sm"
+            >
+              {apiError}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md" noValidate>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
@@ -156,7 +178,7 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
                 <select
                   id="reg-major"
                   value={major}
-                  onChange={(e) => setMajor(e.target.value)}
+                  onChange={(e) => setMajor(e.target.value as CourseName)}
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface focus:outline-none focus:border-light-primary dark:focus:border-dark-primary"
                 >
                   <option value="BCA">BCA (Bachelor of Computer Applications)</option>
@@ -180,7 +202,7 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
                 <select
                   id="reg-year"
                   value={year}
-                  onChange={(e) => setYear(e.target.value)}
+                  onChange={(e) => setYear(e.target.value as AcademicYear)}
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-sm py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
                 >
                   <option value="1st Year">1st Year</option>
@@ -217,9 +239,10 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
                 <input
                   id="reg-password"
                   type="password"
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  placeholder="At least 8 characters"
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
                 />
                 {errors.password && (
@@ -239,6 +262,7 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
                 <input
                   id="reg-confirm-password"
                   type="password"
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
@@ -265,7 +289,7 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
                   type="text"
                   value={initialTeachSkill}
                   onChange={(e) => setInitialTeachSkill(e.target.value)}
-                  placeholder="e.g., Data Visualization"
+                  placeholder="e.g., C++, Python"
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
                 />
               </div>
@@ -282,7 +306,7 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
                   type="text"
                   value={initialLearnSkill}
                   onChange={(e) => setInitialLearnSkill(e.target.value)}
-                  placeholder="e.g., TypeScript"
+                  placeholder="e.g., React, TypeScript"
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
                 />
               </div>
@@ -293,12 +317,12 @@ export function RegisterPage({ onSuccess, onGoLogin, onGoLanding }: RegisterPage
               disabled={submitting}
               className="w-full py-2.5 px-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-60 transition-opacity cursor-pointer"
             >
-              {submitting ? 'Creating student profile…' : 'Create Student Account'}
+              {submitting ? 'Creating student account…' : 'Create Student Account'}
             </button>
           </form>
 
           <p className="text-center font-body text-body-sm text-light-outline dark:text-dark-outline">
-            Local frontend preview: your profile details are stored in browser state only.
+            Your account and starter skills are saved directly to CampusCircle&apos;s MongoDB database.
           </p>
         </div>
       </main>

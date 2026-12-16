@@ -76,6 +76,7 @@ export interface PeerFilterOptions {
   skillFilter: string;
   levelFilter: Proficiency | 'All';
   dayFilter: string;
+  courseFilter?: string;
   sortBy: 'match' | 'rating' | 'sessions';
 }
 
@@ -85,6 +86,7 @@ export function filterAndSortPeers(
 ): StudentPeer[] {
   const normalizedQuery = options.query.trim().toLowerCase();
   const normalizedSkill = options.skillFilter.trim().toLowerCase();
+  const normalizedCourse = (options.courseFilter ?? 'All').trim().toLowerCase();
 
   const filtered = peers.filter((peer) => {
     if (normalizedQuery) {
@@ -99,6 +101,10 @@ export function filterAndSortPeers(
         .join(' ')
         .toLowerCase();
       if (!searchable.includes(normalizedQuery)) return false;
+    }
+
+    if (normalizedCourse && normalizedCourse !== 'all') {
+      if (peer.major.trim().toLowerCase() !== normalizedCourse) return false;
     }
 
     if ((normalizedSkill && normalizedSkill !== 'all') || options.levelFilter !== 'All') {
@@ -133,17 +139,19 @@ export function filterAndSortPeers(
 export function filterCircles(
   circles: SkillCircle[],
   query: string,
-  statusFilter: 'All' | 'Active' | 'Forming' | 'Joined',
+  statusFilter: 'All' | 'Active' | 'Forming' | 'Completed' | 'Joined',
 ): SkillCircle[] {
   const q = query.trim().toLowerCase();
   return circles.filter((circle) => {
     if (statusFilter === 'Active' && circle.status !== 'Active') return false;
     if (statusFilter === 'Forming' && circle.status !== 'Forming') return false;
+    if (statusFilter === 'Completed' && circle.status !== 'Completed') return false;
     if (statusFilter === 'Joined' && !circle.joined) return false;
 
     if (q) {
       const haystack = [
         circle.name,
+        circle.targetSkill ?? '',
         circle.goal,
         circle.location,
         ...circle.focusSkills,
@@ -163,7 +171,7 @@ export function calculateTrackPercent(milestones: SkillTrack['milestones']): num
   return Math.round((doneCount / milestones.length) * 100);
 }
 
-export function calculateAverageRating(entries: FeedbackEntry[], fallback = 4.9): number {
+export function calculateAverageRating(entries: FeedbackEntry[], fallback = 0): number {
   const received = entries.filter((e) => e.direction === 'received');
   if (received.length === 0) return fallback;
   const total = received.reduce((sum, item) => sum + item.rating, 0);
@@ -223,8 +231,8 @@ export function validateLoginForm(email: string, password: string): ValidationEr
   }
   if (!password) {
     errors.password = 'Password is required.';
-  } else if (password.length < 6) {
-    errors.password = 'Password must be at least 6 characters.';
+  } else if (password.length < 8) {
+    errors.password = 'Password must be at least 8 characters.';
   }
   return errors;
 }
@@ -252,8 +260,8 @@ export function validateRegisterForm(input: {
   if (!input.year.trim()) {
     errors.year = 'Select your academic year.';
   }
-  if (input.password.length < 6) {
-    errors.password = 'Password must be at least 6 characters.';
+  if (input.password.length < 8) {
+    errors.password = 'Password must be at least 8 characters.';
   }
   if (input.confirmPassword !== input.password) {
     errors.confirmPassword = 'Passwords do not match.';
@@ -299,8 +307,8 @@ export function validateCircleForm(input: {
   if (input.goal.trim().length < 10) {
     errors.goal = 'Describe the circle goal (at least 10 characters).';
   }
-  if (!Number.isFinite(input.maxMembers) || input.maxMembers < 3 || input.maxMembers > 12) {
-    errors.maxMembers = 'Member limit must be between 3 and 12.';
+  if (!Number.isFinite(input.maxMembers) || input.maxMembers < 3 || input.maxMembers > 6) {
+    errors.maxMembers = 'Member limit must be between 3 and 6.';
   }
   if (input.location.trim().length < 2) {
     errors.location = 'Specify a campus room or online link.';
@@ -357,8 +365,8 @@ export function validateFeedbackForm(input: {
   if (input.rating < 1 || input.rating > 5) {
     errors.rating = 'Select a rating from 1 to 5 stars.';
   }
-  if (input.comment.trim().length < 15) {
-    errors.comment = 'Share constructive feedback (at least 15 characters).';
+  if (input.comment.trim().length < 10) {
+    errors.comment = 'Share constructive feedback (at least 10 characters).';
   }
   return errors;
 }

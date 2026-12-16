@@ -1,6 +1,6 @@
 import cors from 'cors';
 import express, { Express } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
@@ -55,14 +55,16 @@ export function createApiApp(): Express {
         }
         callback(null, false);
       },
+      credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     }),
   );
 
   const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 300,
+    skip: () => env.isTest,
     standardHeaders: true,
     legacyHeaders: false,
     message: {

@@ -11,16 +11,19 @@ interface SkillCirclesViewProps {
   simulateError: boolean;
   onClearSimulatedError: () => void;
   onOpenCircle: (circle: SkillCircle) => void;
-  onToggleJoinCircle: (circleId: string) => void;
+  onToggleJoinCircle: (circleId: string) => Promise<void> | void;
+  onRespondInvitation?: (circleId: string, decision: 'accept' | 'decline') => Promise<void> | void;
   onCreateCircle: (input: {
     name: string;
+    targetSkill: string;
     goal: string;
     description: string;
     maxMembers: number;
     location: string;
     nextMeeting: string;
     focusSkills: string[];
-  }) => void;
+    isPrivate: boolean;
+  }) => Promise<void> | void;
 }
 
 export function SkillCirclesView({
@@ -30,10 +33,13 @@ export function SkillCirclesView({
   onClearSimulatedError,
   onOpenCircle,
   onToggleJoinCircle,
+  onRespondInvitation,
   onCreateCircle,
 }: SkillCirclesViewProps) {
   const [query, setQuery] = useState(initialSearch);
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Joined' | 'Active' | 'Forming'>('All');
+  const [statusFilter, setStatusFilter] = useState<
+    'All' | 'Joined' | 'Active' | 'Forming' | 'Completed'
+  >('All');
   const [createOpen, setCreateOpen] = useState(false);
 
   const [name, setName] = useState('');
@@ -43,11 +49,13 @@ export function SkillCirclesView({
   const [location, setLocation] = useState('Computer Lab 2');
   const [nextMeeting, setNextMeeting] = useState('Wed · 4:00 PM');
   const [focusSkillsRaw, setFocusSkillsRaw] = useState('');
+  const [isPrivate, setIsPrivate] = useState(false);
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [creating, setCreating] = useState(false);
 
   const filtered = filterCircles(circles, query, statusFilter);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const parsedMax = Number(maxMembers);
     const validation = validateCircleForm({
@@ -62,25 +70,39 @@ export function SkillCirclesView({
       return;
     }
 
-    onCreateCircle({
-      name: name.trim(),
-      goal: goal.trim(),
-      description: description.trim() || goal.trim(),
-      maxMembers: parsedMax,
-      location: location.trim(),
-      nextMeeting: nextMeeting.trim() || 'Needs 2 more confirmed peers to activate',
-      focusSkills: focusSkillsRaw
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    });
+    const focusSkills = focusSkillsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
-    setName('');
-    setGoal('');
-    setDescription('');
-    setFocusSkillsRaw('');
-    setErrors({});
-    setCreateOpen(false);
+    setCreating(true);
+    try {
+      await onCreateCircle({
+        name: name.trim(),
+        targetSkill: focusSkills[0] || name.trim(),
+        goal: goal.trim(),
+        description: description.trim() || goal.trim(),
+        maxMembers: parsedMax,
+        location: location.trim(),
+        nextMeeting: nextMeeting.trim() || 'Needs 2 more confirmed peers to activate',
+        focusSkills,
+        isPrivate,
+      });
+
+      setName('');
+      setGoal('');
+      setDescription('');
+      setFocusSkillsRaw('');
+      setIsPrivate(false);
+      setErrors({});
+      setCreateOpen(false);
+    } catch (err) {
+      setErrors({
+        name: err instanceof Error ? err.message : 'Unable to create Skill Circle.',
+      });
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -91,7 +113,7 @@ export function SkillCirclesView({
             Skill Circles
           </h1>
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Small, goal-driven campus cohorts capped at 3–12 peers for structured weekly practice.
+            Small, goal-driven campus cohorts capped at 3–6 confirmed peers for structured weekly practice.
           </p>
         </div>
         <button
@@ -128,8 +150,8 @@ export function SkillCirclesView({
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-          {(['All', 'Joined', 'Active', 'Forming'] as const).map((tab) => (
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
+          {(['All', 'Joined', 'Active', 'Forming', 'Completed'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -162,93 +184,140 @@ export function SkillCirclesView({
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg items-stretch">
-          {filtered.map((circle) => (
-            <article
-              key={circle.id}
-              className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md"
-            >
-              <div className="flex flex-col gap-gutter-sm">
-                <header className="flex items-start justify-between gap-gutter-sm">
-                  <button
-                    type="button"
-                    onClick={() => onOpenCircle(circle)}
-                    className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface hover:text-light-primary dark:hover:text-dark-primary text-left cursor-pointer"
-                  >
-                    {circle.name}
-                  </button>
-                  <span
-                    className={`inline-flex items-center px-gutter-sm py-gutter-xs rounded-full font-label text-label-sm shrink-0 ${
-                      circle.status === 'Active'
-                        ? 'bg-success-container text-on-success-container'
-                        : 'bg-warning-container text-on-warning-container'
-                    }`}
-                  >
-                    {circle.status}
-                  </span>
-                </header>
+          {filtered.map((circle) => {
+            const isFull = circle.confirmedCount >= circle.maxMembers;
+            return (
+              <article
+                key={circle.id}
+                className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md"
+              >
+                <div className="flex flex-col gap-gutter-sm">
+                  <header className="flex items-start justify-between gap-gutter-sm">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCircle(circle)}
+                      className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface hover:text-light-primary dark:hover:text-dark-primary text-left cursor-pointer"
+                    >
+                      {circle.name}
+                    </button>
+                    <div className="flex items-center gap-gutter-xs shrink-0">
+                      {circle.isPrivate && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">
+                          Private
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center px-gutter-sm py-gutter-xs rounded-full font-label text-label-sm ${
+                          circle.status === 'Active'
+                            ? 'bg-success-container text-on-success-container'
+                            : circle.status === 'Completed'
+                            ? 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
+                            : 'bg-warning-container text-on-warning-container'
+                        }`}
+                      >
+                        {circle.status}
+                      </span>
+                    </div>
+                  </header>
 
-                <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  {circle.description || circle.goal}
-                </p>
+                  <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {circle.description || circle.goal}
+                  </p>
 
-                <p className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Focus: {circle.focusSkills.join(' · ')}
-                </p>
+                  <p className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Focus: {circle.focusSkills.join(' · ')}
+                  </p>
 
-                <div className="flex items-center justify-between pt-gutter-xs text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  <span className="font-mono text-label-md text-light-primary dark:text-dark-primary tabular-nums">
-                    {circle.confirmedCount}/{circle.maxMembers} confirmed
-                  </span>
-                  <span className="truncate">{circle.location}</span>
-                </div>
+                  <div className="flex items-center justify-between pt-gutter-xs text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    <span className="font-mono text-label-md text-light-primary dark:text-dark-primary tabular-nums">
+                      {circle.confirmedCount}/{circle.maxMembers} confirmed
+                      {circle.pendingInvites > 0 ? ` · ${circle.pendingInvites} invited` : ''}
+                    </span>
+                    <span className="truncate">{circle.location}</span>
+                  </div>
 
-                <div className="w-full h-1.5 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-light-tertiary dark:bg-dark-tertiary"
-                    style={{
-                      width: `${Math.min(100, Math.round((circle.confirmedCount / circle.maxMembers) * 100))}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
-                <div className="flex -space-x-2">
-                  {circle.memberAvatars.slice(0, 4).map((member) => (
-                    <Avatar
-                      key={member.name}
-                      name={member.name}
-                      src={member.avatarUrl}
-                      sizeClass="w-8 h-8"
-                      borderClass="border-2 border-light-surface-container-lowest dark:border-dark-surface-container-low"
+                  <div className="w-full h-1.5 rounded-full bg-light-surface-container-highest dark:bg-dark-surface-container-highest overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-light-tertiary dark:bg-dark-tertiary"
+                      style={{
+                        width: `${Math.min(100, Math.round((circle.confirmedCount / circle.maxMembers) * 100))}%`,
+                      }}
                     />
-                  ))}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-gutter-sm">
-                  <button
-                    type="button"
-                    onClick={() => onToggleJoinCircle(circle.id)}
-                    className={`px-gutter-md py-gutter-sm rounded font-label text-label-md cursor-pointer transition-colors ${
-                      circle.joined
-                        ? 'border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:bg-light-error-container hover:text-light-on-error-container'
-                        : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container hover:opacity-90'
-                    }`}
-                  >
-                    {circle.joined ? 'Joined' : 'Join Circle'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenCircle(circle)}
-                    aria-label={`Open details for ${circle.name}`}
-                    className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-95 cursor-pointer"
-                  >
-                    Open Circle
-                  </button>
-                </div>
-              </footer>
-            </article>
-          ))}
+                <footer className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+                  <div className="flex -space-x-2">
+                    {circle.memberAvatars.slice(0, 4).map((member) => (
+                      <Avatar
+                        key={member.id || member.name}
+                        name={member.name}
+                        src={member.avatarUrl}
+                        sizeClass="w-8 h-8"
+                        borderClass="border-2 border-light-surface-container-lowest dark:border-dark-surface-container-low"
+                      />
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-gutter-sm">
+                    {circle.hasPendingInvitation && onRespondInvitation ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onRespondInvitation(circle.id, 'accept')}
+                          className="px-gutter-md py-gutter-sm rounded bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-md hover:opacity-95 cursor-pointer"
+                        >
+                          Accept Invite
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRespondInvitation(circle.id, 'decline')}
+                          className="px-gutter-sm py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-error-container hover:text-light-on-error-container cursor-pointer"
+                        >
+                          Decline
+                        </button>
+                      </>
+                    ) : circle.joined ? (
+                      <button
+                        type="button"
+                        onClick={() => onToggleJoinCircle(circle.id)}
+                        disabled={circle.isOwner}
+                        title={circle.isOwner ? 'Circle owners manage membership from Circle Details' : undefined}
+                        className="px-gutter-md py-gutter-sm rounded border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-error-container hover:text-light-on-error-container disabled:opacity-60 disabled:cursor-default cursor-pointer transition-colors"
+                      >
+                        {circle.isOwner ? 'Owner' : 'Joined'}
+                      </button>
+                    ) : circle.isPrivate ? (
+                      <span className="px-gutter-sm py-gutter-xs font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Invite Only
+                      </span>
+                    ) : circle.status === 'Completed' || isFull ? (
+                      <span className="px-gutter-sm py-gutter-xs font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {circle.status === 'Completed' ? 'Completed' : 'Full'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onToggleJoinCircle(circle.id)}
+                        className="px-gutter-md py-gutter-sm rounded bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-md hover:opacity-90 cursor-pointer transition-colors"
+                      >
+                        Join Circle
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenCircle(circle)}
+                      aria-label={`Open details for ${circle.name}`}
+                      className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-95 cursor-pointer"
+                    >
+                      Open Circle
+                    </button>
+                  </div>
+                </footer>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -257,7 +326,7 @@ export function SkillCirclesView({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Create a Skill Circle"
-        subtitle="Start a small peer learning group on campus (activates at 3 confirmed members)"
+        subtitle="Start a small peer learning group on campus (3–6 members; activates at 3 confirmed members)"
         footer={
           <>
             <button
@@ -270,9 +339,10 @@ export function SkillCirclesView({
             <button
               type="submit"
               form="create-circle-form"
-              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
+              disabled={creating}
+              className="px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
-              Create Circle
+              {creating ? 'Creating…' : 'Create Circle'}
             </button>
           </>
         }
@@ -290,7 +360,7 @@ export function SkillCirclesView({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Python Data Visualization Studio"
+              placeholder="e.g., React Frontend Peer Circle"
               className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
             />
             {errors.name && (
@@ -312,7 +382,7 @@ export function SkillCirclesView({
               type="text"
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
-              placeholder="e.g., Build interactive campus transit charts in 4 sessions"
+              placeholder="e.g., Build interactive React components together over 4 sessions"
               className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
             />
             {errors.goal && (
@@ -328,13 +398,13 @@ export function SkillCirclesView({
                 htmlFor="circle-max"
                 className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
               >
-                Max Members (3–12)
+                Max Members (3–6)
               </label>
               <input
                 id="circle-max"
                 type="number"
                 min="3"
-                max="12"
+                max="6"
                 value={maxMembers}
                 onChange={(e) => setMaxMembers(e.target.value)}
                 className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-mono text-body-md text-light-on-surface dark:text-dark-on-surface tabular-nums"
@@ -382,7 +452,7 @@ export function SkillCirclesView({
                 type="text"
                 value={focusSkillsRaw}
                 onChange={(e) => setFocusSkillsRaw(e.target.value)}
-                placeholder="Python, Pandas, Matplotlib"
+                placeholder="React, TypeScript, Hooks"
                 className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
               />
               {errors.focusSkillsRaw && (
@@ -426,6 +496,16 @@ export function SkillCirclesView({
               className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
             />
           </div>
+
+          <label className="inline-flex items-center gap-gutter-sm font-body text-body-sm text-light-on-surface dark:text-dark-on-surface cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isPrivate}
+              onChange={(e) => setIsPrivate(e.target.checked)}
+              className="w-4 h-4 rounded border-light-outline-variant text-light-primary focus:ring-light-primary"
+            />
+            <span>Private circle (invitation-only — hidden from non-members)</span>
+          </label>
         </form>
       </Modal>
     </div>

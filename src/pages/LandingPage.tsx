@@ -486,7 +486,7 @@ export function LandingPage({
       <footer className="border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
         <div className="max-w-7xl mx-auto px-gutter-md lg:px-gutter-lg py-gutter-lg flex flex-col sm:flex-row items-center justify-between gap-gutter-md">
           <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            © 2026 CampusCircle · Microtek College Peer Skill Exchange (Interactive Frontend Preview)
+            © 2026 CampusCircle — Skill Connect · Microtek College Peer Skill Exchange
           </p>
           <div className="flex items-center gap-gutter-md">
             <button

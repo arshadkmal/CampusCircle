@@ -1,15 +1,16 @@
 import { FormEvent, useState } from 'react';
+import { ApiError } from '../services/api';
 import { validateLoginForm, ValidationErrors } from '../utils/campusLogic';
 
 interface LoginPageProps {
-  onSuccess: (email: string) => void;
+  onLogin: (email: string, password: string) => Promise<void>;
   onDemoSignIn: () => void;
   onGoRegister: () => void;
   onGoLanding: () => void;
 }
 
 export function LoginPage({
-  onSuccess,
+  onLogin,
   onDemoSignIn,
   onGoRegister,
   onGoLanding,
@@ -17,12 +18,13 @@ export function LoginPage({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
   const [errors, setErrors] = useState<ValidationErrors>({});
+  const [apiError, setApiError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setApiError('');
     const validation = validateLoginForm(email, password);
     if (Object.keys(validation).length > 0) {
       setErrors(validation);
@@ -30,10 +32,17 @@ export function LoginPage({
     }
     setErrors({});
     setSubmitting(true);
-    window.setTimeout(() => {
+    try {
+      await onLogin(email.trim(), password);
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to sign in right now. Please try again.';
+      setApiError(message);
+    } finally {
       setSubmitting(false);
-      onSuccess(email.trim());
-    }, 220);
+    }
   };
 
   return (
@@ -73,6 +82,15 @@ export function LoginPage({
               Access your student skill matches, Skill Circles, and upcoming sessions.
             </p>
           </div>
+
+          {apiError && (
+            <div
+              role="alert"
+              className="p-gutter-md rounded border border-light-error/40 dark:border-dark-error/40 bg-light-error-container/50 dark:bg-dark-error-container/40 text-light-on-error-container dark:text-dark-on-error-container font-body text-body-sm"
+            >
+              {apiError}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md" noValidate>
             <div>
@@ -139,18 +157,6 @@ export function LoginPage({
               )}
             </div>
 
-            <div className="flex items-center justify-between">
-              <label className="inline-flex items-center gap-gutter-sm font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="rounded border-light-outline-variant text-light-primary focus:ring-light-primary"
-                />
-                <span>Keep me signed in on this browser</span>
-              </label>
-            </div>
-
             <button
               type="submit"
               disabled={submitting}
@@ -163,7 +169,7 @@ export function LoginPage({
           <div className="relative flex items-center justify-center">
             <div className="border-t border-light-outline-variant dark:border-dark-outline-variant w-full" />
             <span className="px-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
-              or try instant preview
+              or explore offline UI demo
             </span>
             <div className="border-t border-light-outline-variant dark:border-dark-outline-variant w-full" />
           </div>
@@ -173,7 +179,7 @@ export function LoginPage({
             onClick={onDemoSignIn}
             className="w-full py-2.5 px-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
           >
-            Continue as Demo Student (Aarav Sharma · BCA)
+            Open Demo Mode (Offline Sample Data)
           </button>
 
           <p className="text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -188,7 +194,7 @@ export function LoginPage({
           </p>
 
           <p className="text-center font-body text-body-sm text-light-outline dark:text-dark-outline border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-md">
-            Frontend preview mode: authentication and sample data run locally in your browser until backend APIs are connected.
+            Secured with JWT &amp; HttpOnly session cookies against Microtek College&apos;s MongoDB student database.
           </p>
         </div>
       </main>

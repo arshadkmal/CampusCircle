@@ -29,6 +29,7 @@ router.post(
   validateBody(respondInvitationSchema),
   circleController.respondInvitation,
 );
+router.post('/:id/join', validateObjectIdParam('id'), circleController.joinCircle);
 router.post('/:id/leave', validateObjectIdParam('id'), circleController.leaveCircle);
 router.patch(
   '/:id/status',

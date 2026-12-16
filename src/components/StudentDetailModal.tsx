@@ -113,16 +113,44 @@ export function StudentDetailModal({
           </div>
         </div>
 
-        <div className="p-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-          <p className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant mb-1">
-            Why you match
-          </p>
+        <div className="p-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs">
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <p className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Why you match
+            </p>
+            {peer.isReciprocal && (
+              <span className="px-gutter-sm py-0.5 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-sm">
+                Reciprocal Skill Swap
+              </span>
+            )}
+          </div>
           <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
-            {peer.matchReasonLead}
-            <strong className="font-semibold">{peer.matchHighlightA}</strong>
-            {peer.matchReasonMid}
-            <strong className="font-semibold">{peer.matchHighlightB}</strong>.
+            {peer.matchExplanation ? (
+              peer.matchExplanation
+            ) : (
+              <>
+                {peer.matchReasonLead}
+                <strong className="font-semibold">{peer.matchHighlightA}</strong>
+                {peer.matchReasonMid}
+                <strong className="font-semibold">{peer.matchHighlightB}</strong>.
+              </>
+            )}
           </p>
+          {peer.matchReasons && peer.matchReasons.length > 0 && (
+            <ul className="mt-1 flex flex-col gap-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 pt-2">
+              {peer.matchReasons.map((reason) => (
+                <li
+                  key={reason.factor}
+                  className="flex items-center justify-between gap-gutter-sm font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                >
+                  <span>{reason.detail}</span>
+                  <span className="font-mono text-label-sm text-light-tertiary dark:text-dark-tertiary shrink-0">
+                    +{reason.points}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div>
@@ -130,7 +158,7 @@ export function StudentDetailModal({
             About
           </h3>
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            {peer.bio}
+            {peer.bio || 'No student bio added yet.'}
           </p>
         </div>
 
@@ -150,38 +178,50 @@ export function StudentDetailModal({
             <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
               Can Teach
             </h4>
-            <ul className="flex flex-col gap-gutter-xs">
-              {peer.teaches.map((skill) => (
-                <li
-                  key={skill.name}
-                  className="flex items-center justify-between font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
-                >
-                  <span>{skill.name}</span>
-                  <span className="font-label text-label-md text-light-tertiary dark:text-dark-tertiary">
-                    {skill.level}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {peer.teaches.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                No teaching skills listed yet.
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-gutter-xs">
+                {peer.teaches.map((skill) => (
+                  <li
+                    key={skill.name}
+                    className="flex items-center justify-between font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+                  >
+                    <span>{skill.name}</span>
+                    <span className="font-label text-label-md text-light-tertiary dark:text-dark-tertiary">
+                      {skill.level}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="p-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
             <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
               Wants to Learn
             </h4>
-            <ul className="flex flex-col gap-gutter-xs">
-              {peer.wants.map((skill) => (
-                <li
-                  key={skill.name}
-                  className="flex items-center justify-between font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
-                >
-                  <span>{skill.name}</span>
-                  <span className="font-label text-label-md text-light-secondary dark:text-dark-secondary">
-                    {skill.level}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {peer.wants.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                No learning goals listed yet.
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-gutter-xs">
+                {peer.wants.map((skill) => (
+                  <li
+                    key={skill.name}
+                    className="flex items-center justify-between font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
+                  >
+                    <span>{skill.name}</span>
+                    <span className="font-label text-label-md text-light-secondary dark:text-dark-secondary">
+                      {skill.level}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
 
@@ -190,7 +230,7 @@ export function StudentDetailModal({
             Campus Availability
           </h4>
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            {peer.availability.join(' · ')}
+            {peer.availability.length > 0 ? peer.availability.join(' · ') : 'Availability not set yet.'}
           </p>
         </div>
       </div>

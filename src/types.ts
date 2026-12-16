@@ -11,6 +11,8 @@ export type NavTab =
   | 'settings';
 
 export type Proficiency = 'Beginner' | 'Intermediate' | 'Advanced';
+export type CourseName = 'BCA' | 'MCA' | 'BSc IT';
+export type AcademicYear = '1st Year' | '2nd Year' | '3rd Year';
 
 export interface SkillItem {
   id: string;
@@ -21,6 +23,17 @@ export interface SkillItem {
 }
 
 export type ConnectionStatus = 'none' | 'sent' | 'incoming' | 'connected';
+
+export interface MatchReasonItem {
+  factor:
+    | 'skill_match'
+    | 'proficiency_suitability'
+    | 'reciprocal_exchange'
+    | 'availability_overlap'
+    | 'same_college';
+  points: number;
+  detail: string;
+}
 
 export interface StudentPeer {
   id: string;
@@ -34,6 +47,10 @@ export interface StudentPeer {
   matchHighlightA: string;
   matchReasonMid: string;
   matchHighlightB: string;
+  matchExplanation?: string;
+  matchReasons?: MatchReasonItem[];
+  isReciprocal?: boolean;
+  overlappingSlots?: string[];
   teaches: { name: string; level: Proficiency }[];
   wants: { name: string; level: Proficiency }[];
   availability: string[];
@@ -41,6 +58,7 @@ export interface StudentPeer {
   rating: number;
   sessionsCompleted: number;
   connectionStatus: ConnectionStatus;
+  connectionId?: string;
   incomingNote?: string;
 }
 
@@ -53,35 +71,77 @@ export interface CircleNote {
   content: string;
 }
 
+export interface CircleInvitationRecord {
+  userId: string;
+  userName: string;
+  userCourse?: string;
+  userAvatarUrl?: string;
+  invitedByName: string;
+  status: 'pending' | 'accepted' | 'declined';
+  invitedAt: string;
+}
+
 export interface SkillCircle {
   id: string;
   name: string;
-  status: 'Active' | 'Forming';
+  targetSkill?: string;
+  status: 'Active' | 'Forming' | 'Completed';
   goal: string;
   description?: string;
+  minMembers?: number;
   confirmedCount: number;
   maxMembers: number;
   pendingInvites: number;
   nextMeeting: string;
   location: string;
   focusSkills: string[];
-  memberAvatars: { name: string; avatarUrl?: string; role?: string }[];
+  isPrivate?: boolean;
+  ownerId?: string;
+  isOwner?: boolean;
+  hasPendingInvitation?: boolean;
+  memberAvatars: { id?: string; name: string; avatarUrl?: string; role?: string }[];
+  invitations?: CircleInvitationRecord[];
   joined: boolean;
   notes?: CircleNote[];
+}
+
+export interface SessionParticipantSummary {
+  id: string;
+  name: string;
+  course?: string;
+  academicYear?: string;
+  avatarUrl?: string;
+}
+
+export interface SessionProgressNoteItem {
+  id: string;
+  authorName: string;
+  summary: string;
+  skillsPracticed: string[];
+  recordedAt: string;
 }
 
 export interface LearningSession {
   id: string;
   title: string;
   status: 'Confirmed' | 'Pending' | 'Completed' | 'Cancelled';
+  backendStatus?: 'scheduled' | 'confirmed' | 'completed' | 'cancelled';
   dateLabel: string;
+  scheduledDateIso?: string;
+  startTime?: string;
+  endTime?: string;
   timeRange: string;
   contextLabel: string;
   location: string;
   durationHours: number;
   partnerOrCircle: string;
+  circleId?: string | null;
+  connectionId?: string | null;
+  participants?: SessionParticipantSummary[];
   type?: '1:1 Exchange' | 'Skill Circle';
   agenda?: string;
+  completionSummary?: string;
+  progressNotes?: SessionProgressNoteItem[];
   feedbackSubmitted?: boolean;
 }
 
@@ -113,6 +173,8 @@ export interface FeedbackEntry {
   id: string;
   fromName: string;
   fromRole: string;
+  toUserId?: string;
+  sessionId?: string;
   sessionTitle: string;
   rating: number;
   comment: string;
@@ -128,6 +190,7 @@ export interface AvailabilitySlot {
 }
 
 export interface UserProfile {
+  id?: string;
   name: string;
   avatarUrl: string;
   shortRole: string;
@@ -137,6 +200,7 @@ export interface UserProfile {
   bio: string;
   email: string;
   preferredMode: 'In-person & Hybrid' | 'In-person Only' | 'Online Only';
+  publicDirectory?: boolean;
   availability: AvailabilitySlot[];
 }
 
