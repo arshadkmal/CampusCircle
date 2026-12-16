@@ -1,9 +1,10 @@
 import mongoose from 'mongoose';
 import { ConnectionModel } from '../models/Connection.model';
 import { CourseOption, DayOfWeek, ProfileModel } from '../models/Profile.model';
-import { ISkill, SkillModel, SkillProficiency, SkillType } from '../models/Skill.model';
+import { SkillModel, SkillProficiency, SkillType } from '../models/Skill.model';
 import { escapeRegex } from '../utils/validators';
 import { formatPublicProfile } from './auth.service';
+import { formatPublicSkill, PublicSkillDTO } from './skill.service';
 
 export interface DiscoverStudentsFilter {
   q?: string;
@@ -37,7 +38,9 @@ export async function discoverStudents(viewerId: string, filters: DiscoverStuden
     }
 
     const matchingSkills = await SkillModel.find(skillQuery).select('user').lean();
-    skillMatchedUserIds = matchingSkills.map((s) => s.user);
+    skillMatchedUserIds = matchingSkills
+      .map((s) => s.user)
+      .filter((id) => id.toString() !== viewerId);
     if (skillMatchedUserIds.length === 0) {
       return {
         students: [],
@@ -53,7 +56,7 @@ export async function discoverStudents(viewerId: string, filters: DiscoverStuden
 
   if (skillMatchedUserIds) {
     profileQuery.user = {
-      $in: skillMatchedUserIds.filter((id) => id.toString() !== viewerId),
+      $in: skillMatchedUserIds,
     };
   }
 
@@ -106,7 +109,9 @@ export async function discoverStudents(viewerId: string, filters: DiscoverStuden
 
   const userIds = profiles.map((p) => p.user);
   const [skills, connections] = await Promise.all([
-    SkillModel.find({ user: { $in: userIds } }).lean(),
+    SkillModel.find({ user: { $in: userIds } })
+      .sort({ createdAt: -1 })
+      .lean(),
     ConnectionModel.find({
       status: { $in: ['pending', 'accepted'] },
       $or: [
@@ -116,11 +121,11 @@ export async function discoverStudents(viewerId: string, filters: DiscoverStuden
     }).lean(),
   ]);
 
-  const skillsByUser = new Map<string, ISkill[]>();
+  const skillsByUser = new Map<string, PublicSkillDTO[]>();
   for (const skill of skills) {
     const uid = skill.user.toString();
     const existing = skillsByUser.get(uid) ?? [];
-    existing.push(skill as unknown as ISkill);
+    existing.push(formatPublicSkill(skill));
     skillsByUser.set(uid, existing);
   }
 
@@ -138,11 +143,13 @@ export async function discoverStudents(viewerId: string, filters: DiscoverStuden
   const students = profiles.map((profile) => {
     const uid = profile.user.toString();
     const userSkills = skillsByUser.get(uid) ?? [];
+    const teachSkills = userSkills.filter((s) => s.type === 'teach');
+    const learnSkills = userSkills.filter((s) => s.type === 'learn');
     return {
       ...formatPublicProfile(profile),
       skills: {
-        teach: userSkills.filter((s) => s.type === 'teach'),
-        learn: userSkills.filter((s) => s.type === 'learn'),
+        teach: teachSkills,
+        learn: learnSkills,
       },
       connection: connectionByUser.get(uid) ?? null,
     };

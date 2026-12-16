@@ -35,6 +35,12 @@ export interface MatchReasonItem {
   detail: string;
 }
 
+export interface MatchedSkillPair {
+  skill: string;
+  studentLevel: Proficiency;
+  peerLevel: Proficiency;
+}
+
 export interface StudentPeer {
   id: string;
   name: string;
@@ -49,10 +55,12 @@ export interface StudentPeer {
   matchHighlightB: string;
   matchExplanation?: string;
   matchReasons?: MatchReasonItem[];
+  matchedTheyTeachYouWant?: MatchedSkillPair[];
+  matchedYouTeachTheyWant?: MatchedSkillPair[];
   isReciprocal?: boolean;
   overlappingSlots?: string[];
-  teaches: { name: string; level: Proficiency }[];
-  wants: { name: string; level: Proficiency }[];
+  teaches: { name: string; level: Proficiency; category?: string }[];
+  wants: { name: string; level: Proficiency; category?: string }[];
   availability: string[];
   bio: string;
   rating: number;

@@ -108,6 +108,7 @@ export function adaptDiscoveredAndMatchedPeers(
     if (conn.status === 'declined') continue;
     const isSender = conn.sender.id === currentUserId;
     const otherId = isSender ? conn.receiver.id : conn.sender.id;
+    if (otherId === currentUserId) continue;
     connByPeerId.set(otherId, {
       record: conn,
       direction: isSender ? 'outgoing' : 'incoming',
@@ -115,9 +116,31 @@ export function adaptDiscoveredAndMatchedPeers(
   }
 
   const studentById = new Map<string, ApiDiscoveredStudent>();
-  for (const s of discovered) studentById.set(s.id, s);
+  for (const s of discovered) {
+    if (s.id === currentUserId) continue;
+    studentById.set(s.id, s);
+  }
   for (const r of recommendations) {
-    if (!studentById.has(r.student.id)) studentById.set(r.student.id, r.student);
+    if (r.student.id === currentUserId) continue;
+    const existing = studentById.get(r.student.id);
+    if (!existing) {
+      studentById.set(r.student.id, r.student);
+    } else {
+      // Preserve non-empty skills if either source has them
+      studentById.set(r.student.id, {
+        ...existing,
+        skills: {
+          teach:
+            existing.skills?.teach && existing.skills.teach.length > 0
+              ? existing.skills.teach
+              : r.student.skills?.teach ?? [],
+          learn:
+            existing.skills?.learn && existing.skills.learn.length > 0
+              ? existing.skills.learn
+              : r.student.skills?.learn ?? [],
+        },
+      });
+    }
   }
 
   // Also ensure connected/pending peers (even if directory visibility changed) appear in Connections
@@ -149,6 +172,7 @@ export function adaptDiscoveredAndMatchedPeers(
 
   const peers: StudentPeer[] = [];
   for (const student of studentById.values()) {
+    if (student.id === currentUserId) continue;
     const rec = recByStudentId.get(student.id);
     const connEntry = connByPeerId.get(student.id);
     const connMeta = connEntry
@@ -159,8 +183,21 @@ export function adaptDiscoveredAndMatchedPeers(
         }
       : student.connection;
 
-    const firstLearnMatch = rec?.match.matchedSkills.theyTeachYouWant[0];
-    const firstTeachMatch = rec?.match.matchedSkills.youTeachTheyWant[0];
+    const teaches = (student.skills?.teach ?? []).map((s) => ({
+      name: s.name,
+      level: s.proficiency || s.level || 'Intermediate',
+      category: s.category,
+    }));
+    const wants = (student.skills?.learn ?? []).map((s) => ({
+      name: s.name,
+      level: s.proficiency || s.level || 'Beginner',
+      category: s.category,
+    }));
+
+    const matchedTheyTeachYouWant = rec?.match.matchedSkills?.theyTeachYouWant ?? [];
+    const matchedYouTeachTheyWant = rec?.match.matchedSkills?.youTeachTheyWant ?? [];
+    const firstLearnMatch = matchedTheyTeachYouWant[0];
+    const firstTeachMatch = matchedYouTeachTheyWant[0];
 
     let matchReasonLead = 'Campus peer at ';
     let matchHighlightA = student.college || 'Microtek College';
@@ -184,6 +221,11 @@ export function adaptDiscoveredAndMatchedPeers(
       matchHighlightB = student.college;
     }
 
+    const fallbackZeroExplanation =
+      teaches.length === 0 && wants.length === 0
+        ? 'No skill match yet — this student has not added teaching or learning skills.'
+        : 'No direct skill overlap with your current teaching and learning list yet.';
+
     peers.push({
       id: student.id,
       name: student.name,
@@ -196,18 +238,14 @@ export function adaptDiscoveredAndMatchedPeers(
       matchHighlightA,
       matchReasonMid,
       matchHighlightB,
-      matchExplanation: rec?.match.explanation,
+      matchExplanation: rec?.match.explanation || fallbackZeroExplanation,
       matchReasons: rec?.match.reasons ?? [],
+      matchedTheyTeachYouWant,
+      matchedYouTeachTheyWant,
       isReciprocal: rec?.match.isReciprocal ?? false,
       overlappingSlots: rec?.match.overlappingSlots ?? [],
-      teaches: (student.skills?.teach ?? []).map((s) => ({
-        name: s.name,
-        level: s.proficiency,
-      })),
-      wants: (student.skills?.learn ?? []).map((s) => ({
-        name: s.name,
-        level: s.proficiency,
-      })),
+      teaches,
+      wants,
       availability: formatAvailabilityLabels(student.availability),
       bio: student.bio || '',
       rating: student.averageRating ?? 0,
@@ -219,7 +257,13 @@ export function adaptDiscoveredAndMatchedPeers(
     });
   }
 
-  return peers.sort((a, b) => b.matchScore - a.matchScore || b.rating - a.rating);
+  return peers.sort(
+    (a, b) =>
+      b.matchScore - a.matchScore ||
+      Number(Boolean(b.isReciprocal)) - Number(Boolean(a.isReciprocal)) ||
+      (b.teaches.length + b.wants.length) - (a.teaches.length + a.wants.length) ||
+      b.rating - a.rating,
+  );
 }
 
 export function adaptApiCircle(circle: ApiSkillCircle, currentUserId: string): SkillCircle {

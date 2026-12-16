@@ -15,8 +15,10 @@ import {
 } from '../models';
 import { computeCircleLifecycleStatus } from '../services/circle.service';
 import {
+  doSkillsMatch,
   evaluateStudentMatch,
   findOverlappingAvailability,
+  isSameCollege,
   MatchStudentDTO,
   rankStudentMatches,
 } from '../services/matching.service';
@@ -382,4 +384,104 @@ test('parseTimeToMinutes and validateSessionSchedule enforce valid formats, orde
     /past/i,
   );
 });
+
+test('doSkillsMatch handles aliases and compound skills without false positives, and Student A/B/C reciprocal matches score accurately', () => {
+  assert.equal(doSkillsMatch('React', 'React.js'), true);
+  assert.equal(doSkillsMatch('C++', 'CPP'), true);
+  assert.equal(doSkillsMatch('Git & GitHub', 'Git & Github'), true);
+  assert.equal(doSkillsMatch('Git & GitHub', 'GitHub'), true);
+  assert.equal(doSkillsMatch('Java', 'JavaScript'), false);
+  assert.equal(isSameCollege('Microtek College', 'Microtek College of Management and Technology'), true);
+  assert.equal(isSameCollege('Microtek College', 'Other Institute'), false);
+
+  const studentA: MatchStudentDTO = {
+    id: 'student-a',
+    name: 'Student A',
+    college: 'Microtek College',
+    course: 'BCA',
+    academicYear: '3rd Year',
+    bio: 'Teaches C++ and Git & GitHub, learning React and SQL.',
+    availability: [{ day: 'Mon', morning: false, afternoon: true, evening: false }],
+    profileImage: '',
+    preferredMode: 'In-person & Hybrid',
+    averageRating: 4.5,
+    ratingsCount: 2,
+    sessionsCompleted: 2,
+    skills: [
+      { name: 'C++', normalizedName: 'c++', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'Git & GitHub', normalizedName: 'git & github', category: 'Tools', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'React', normalizedName: 'react', category: 'Web Development', type: 'learn', proficiency: 'Beginner' },
+      { name: 'SQL', normalizedName: 'sql', category: 'Databases', type: 'learn', proficiency: 'Beginner' },
+    ],
+  };
+
+  const studentB: MatchStudentDTO = {
+    id: 'student-b',
+    name: 'Student B',
+    college: 'Microtek College',
+    course: 'BCA',
+    academicYear: '2nd Year',
+    bio: 'Teaches React and JavaScript, learning C++ and Python.',
+    availability: [{ day: 'Mon', morning: false, afternoon: true, evening: false }],
+    profileImage: '',
+    preferredMode: 'In-person & Hybrid',
+    averageRating: 4.8,
+    ratingsCount: 3,
+    sessionsCompleted: 5,
+    skills: [
+      { name: 'React', normalizedName: 'react', category: 'Web Development', type: 'teach', proficiency: 'Advanced' },
+      { name: 'JavaScript', normalizedName: 'javascript', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'C++', normalizedName: 'c++', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+      { name: 'Python', normalizedName: 'python', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+    ],
+  };
+
+  const studentC: MatchStudentDTO = {
+    id: 'student-c',
+    name: 'Student C',
+    college: 'Microtek College',
+    course: 'MCA',
+    academicYear: '1st Year',
+    bio: 'Teaches Python and SQL, learning Git & GitHub and Java.',
+    availability: [{ day: 'Mon', morning: false, afternoon: true, evening: false }],
+    profileImage: '',
+    preferredMode: 'In-person & Hybrid',
+    averageRating: 4.7,
+    ratingsCount: 2,
+    sessionsCompleted: 3,
+    skills: [
+      { name: 'Python', normalizedName: 'python', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'SQL', normalizedName: 'sql', category: 'Databases', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'Git & GitHub', normalizedName: 'git & github', category: 'Tools', type: 'learn', proficiency: 'Beginner' },
+      { name: 'Java', normalizedName: 'java', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+    ],
+  };
+
+  // Self-exclusion
+  assert.equal(evaluateStudentMatch(studentA, studentA), null);
+
+  const matchAB = evaluateStudentMatch(studentA, studentB);
+  const matchAC = evaluateStudentMatch(studentA, studentC);
+  assert.ok(matchAB && matchAC);
+  assert.equal(matchAB.isReciprocal, true);
+  assert.equal(matchAC.isReciprocal, true);
+  assert.deepEqual(
+    matchAB.matchedSkills.theyTeachYouWant.map((m) => m.skill),
+    ['React'],
+  );
+  assert.deepEqual(
+    matchAB.matchedSkills.youTeachTheyWant.map((m) => m.skill),
+    ['C++'],
+  );
+  assert.deepEqual(
+    matchAC.matchedSkills.theyTeachYouWant.map((m) => m.skill),
+    ['SQL'],
+  );
+  assert.deepEqual(
+    matchAC.matchedSkills.youTeachTheyWant.map((m) => m.skill),
+    ['Git & GitHub'],
+  );
+  assert.ok(matchAB.score >= 70 && matchAC.score >= 70);
+});
+
 

@@ -1,5 +1,6 @@
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/StateViews';
+import { StudentPeerCard } from '../components/StudentPeerCard';
 import { AppState, LearningSession, NavTab, SkillCircle, StudentPeer } from '../types';
 import { calculateProfileCompletion } from '../utils/campusLogic';
 
@@ -34,6 +35,7 @@ export function DashboardView({
     (s) => s.status === 'Confirmed' || s.status === 'Pending',
   );
   const recommendedPeers = state.peers.slice(0, 3);
+  const matchedPeersCount = state.peers.filter((p) => p.matchScore > 0).length;
   const myCircles = state.circles.filter((c) => c.joined).slice(0, 2);
 
   return (
@@ -47,7 +49,8 @@ export function DashboardView({
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
             You have {upcomingSessions.length} upcoming learning{' '}
             {upcomingSessions.length === 1 ? 'session' : 'sessions'} this week and{' '}
-            {recommendedPeers.length} highlighted peer skill matches.
+            {matchedPeersCount} active peer skill{' '}
+            {matchedPeersCount === 1 ? 'match' : 'matches'}.
           </p>
         </div>
 
@@ -146,7 +149,7 @@ export function DashboardView({
           <div className="flex flex-wrap gap-gutter-sm">
             {state.learnSkills.length === 0 ? (
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                No learning goals added yet.
+                No learning skills added yet.
               </p>
             ) : (
               state.learnSkills.map((skill) => (
@@ -192,112 +195,16 @@ export function DashboardView({
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
-            {recommendedPeers.map((peer, idx) => (
-              <article
+            {recommendedPeers.map((peer) => (
+              <StudentPeerCard
                 key={peer.id}
-                className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md h-full"
-              >
-                <div className="flex flex-col gap-gutter-md">
-                  <header className="flex items-start justify-between gap-gutter-xs">
-                    <button
-                      type="button"
-                      onClick={() => onOpenStudent(peer)}
-                      className="flex items-center gap-gutter-sm text-left cursor-pointer group min-w-0 flex-1"
-                    >
-                      <Avatar name={peer.name} src={peer.avatarUrl} sizeClass="w-11 h-11" />
-                      <div className="min-w-0">
-                        <h3 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface group-hover:text-light-primary dark:group-hover:text-dark-primary truncate">
-                          {peer.name}
-                        </h3>
-                        <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                          {peer.major} · {peer.year}
-                        </p>
-                      </div>
-                    </button>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-label-sm tabular-nums shrink-0 whitespace-nowrap ${
-                        idx === 2
-                          ? 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
-                          : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
-                      }`}
-                    >
-                      {peer.matchScore}% match
-                    </span>
-                  </header>
-
-                  <div className="p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-                    <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-                      {peer.matchExplanation ? (
-                        peer.matchExplanation
-                      ) : (
-                        <>
-                          {peer.matchReasonLead}
-                          <strong className="font-semibold">{peer.matchHighlightA}</strong>
-                          {peer.matchReasonMid}
-                          <strong className="font-semibold">{peer.matchHighlightB}</strong>.
-                        </>
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-gutter-xs">
-                    {peer.teaches[0] && (
-                      <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-sm">
-                        Teaches: {peer.teaches[0].name}
-                      </span>
-                    )}
-                    {peer.wants[0] && (
-                      <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">
-                        Wants: {peer.wants[0].name}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <footer className="flex items-center gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
-                  {peer.connectionStatus === 'connected' ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenScheduleModal(peer.name)}
-                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-lg hover:opacity-90 transition-opacity cursor-pointer"
-                    >
-                      Schedule 1:1
-                    </button>
-                  ) : peer.connectionStatus === 'sent' ? (
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab('connections')}
-                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg cursor-pointer"
-                    >
-                      Request Sent
-                    </button>
-                  ) : peer.connectionStatus === 'incoming' ? (
-                    <button
-                      type="button"
-                      onClick={() => onAcceptRequest(peer.id)}
-                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-lg hover:opacity-95 cursor-pointer"
-                    >
-                      Accept Request
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onSendRequest(peer.id)}
-                      className="flex-1 inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 transition-opacity cursor-pointer"
-                    >
-                      Send Request
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onOpenStudent(peer)}
-                    aria-label={`View profile for ${peer.name}`}
-                    className="inline-flex items-center justify-center px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors cursor-pointer"
-                  >
-                    Profile
-                  </button>
-                </footer>
-              </article>
+                peer={peer}
+                onOpenStudent={onOpenStudent}
+                onSendRequest={onSendRequest}
+                onAcceptRequest={onAcceptRequest}
+                onOpenScheduleModal={onOpenScheduleModal}
+                onNavigateConnections={() => onNavigateTab('connections')}
+              />
             ))}
           </div>
         )}

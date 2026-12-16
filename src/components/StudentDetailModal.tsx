@@ -136,6 +136,53 @@ export function StudentDetailModal({
               </>
             )}
           </p>
+          {((peer.matchedTheyTeachYouWant && peer.matchedTheyTeachYouWant.length > 0) ||
+            (peer.matchedYouTeachTheyWant && peer.matchedYouTeachTheyWant.length > 0)) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 pt-2 mt-1">
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mb-1">
+                  Skills you can learn from them
+                </p>
+                {peer.matchedTheyTeachYouWant && peer.matchedTheyTeachYouWant.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {peer.matchedTheyTeachYouWant.map((pair) => (
+                      <span
+                        key={`m-learn-${pair.skill}`}
+                        className="px-2 py-0.5 rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-sm"
+                      >
+                        {pair.skill} · {pair.peerLevel}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    None matched yet
+                  </p>
+                )}
+              </div>
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mb-1">
+                  Skills you can teach them
+                </p>
+                {peer.matchedYouTeachTheyWant && peer.matchedYouTeachTheyWant.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {peer.matchedYouTeachTheyWant.map((pair) => (
+                      <span
+                        key={`m-teach-${pair.skill}`}
+                        className="px-2 py-0.5 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-sm"
+                      >
+                        {pair.skill} · {pair.studentLevel}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    None matched yet
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
           {peer.matchReasons && peer.matchReasons.length > 0 && (
             <ul className="mt-1 flex flex-col gap-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 pt-2">
               {peer.matchReasons.map((reason) => (
@@ -176,11 +223,11 @@ export function StudentDetailModal({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
           <div className="p-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
             <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
-              Can Teach
+              Skills They Can Teach
             </h4>
             {peer.teaches.length === 0 ? (
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                No teaching skills listed yet.
+                No teaching skills added yet.
               </p>
             ) : (
               <ul className="flex flex-col gap-gutter-xs">
@@ -201,11 +248,11 @@ export function StudentDetailModal({
 
           <div className="p-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
             <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
-              Wants to Learn
+              Skills They Want to Learn
             </h4>
             {peer.wants.length === 0 ? (
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                No learning goals listed yet.
+                No learning skills added yet.
               </p>
             ) : (
               <ul className="flex flex-col gap-gutter-xs">

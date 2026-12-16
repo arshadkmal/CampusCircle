@@ -27,14 +27,15 @@ export interface ApiStudentProfile {
 }
 
 export interface ApiSkill {
-  _id: string;
+  _id?: string;
   id?: string;
-  user: string;
+  user?: string;
   name: string;
   normalizedName?: string;
   category: string;
   type: 'teach' | 'learn';
   proficiency: Proficiency;
+  level?: Proficiency;
   description?: string;
   createdAt?: string;
 }

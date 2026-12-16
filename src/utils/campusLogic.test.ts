@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INITIAL_STATE } from '../data/initialData';
+import { adaptDiscoveredAndMatchedPeers } from '../services/adapters';
 import {
   calculateAverageRating,
   calculateProfileCompletion,
@@ -159,3 +160,133 @@ test('form validators reject invalid input and accept valid input', () => {
   });
   assert.ok(badFeedback.sessionTitle && badFeedback.rating && badFeedback.comment);
 });
+
+test('adaptDiscoveredAndMatchedPeers maps full teach/learn skills, proficiency, matched exchanges, honest empty explanations, and excludes self', () => {
+  const peers = adaptDiscoveredAndMatchedPeers(
+    [
+      {
+        id: 'self-user',
+        name: 'Self User',
+        college: 'Microtek College',
+        course: 'BCA',
+        academicYear: '3rd Year',
+        bio: '',
+        availability: [],
+        profileImage: '',
+        preferredMode: 'In-person & Hybrid',
+        averageRating: 5,
+        ratingsCount: 1,
+        sessionsCompleted: 1,
+        skills: { teach: [], learn: [] },
+        connection: null,
+      },
+      {
+        id: 'student-b',
+        name: 'Student B',
+        college: 'Microtek College',
+        course: 'BCA',
+        academicYear: '2nd Year',
+        bio: 'Frontend mentor',
+        availability: [{ day: 'Mon', morning: false, afternoon: true, evening: false }],
+        profileImage: '',
+        preferredMode: 'In-person & Hybrid',
+        averageRating: 4.8,
+        ratingsCount: 3,
+        sessionsCompleted: 4,
+        skills: {
+          teach: [
+            { id: 's1', name: 'React', category: 'Frontend', type: 'teach', proficiency: 'Advanced' },
+            { id: 's2', name: 'JavaScript', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+          ],
+          learn: [
+            { id: 's3', name: 'C++', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+            { id: 's4', name: 'Python', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+          ],
+        },
+        connection: null,
+      },
+      {
+        id: 'student-empty',
+        name: 'Empty Skills Peer',
+        college: 'Microtek College',
+        course: 'MCA',
+        academicYear: '1st Year',
+        bio: '',
+        availability: [],
+        profileImage: '',
+        preferredMode: 'In-person & Hybrid',
+        averageRating: 0,
+        ratingsCount: 0,
+        sessionsCompleted: 0,
+        skills: { teach: [], learn: [] },
+        connection: null,
+      },
+    ],
+    [
+      {
+        student: {
+          id: 'student-b',
+          name: 'Student B',
+          college: 'Microtek College',
+          course: 'BCA',
+          academicYear: '2nd Year',
+          bio: 'Frontend mentor',
+          availability: [{ day: 'Mon', morning: false, afternoon: true, evening: false }],
+          profileImage: '',
+          preferredMode: 'In-person & Hybrid',
+          averageRating: 4.8,
+          ratingsCount: 3,
+          sessionsCompleted: 4,
+          skills: {
+            teach: [
+              { id: 's1', name: 'React', category: 'Frontend', type: 'teach', proficiency: 'Advanced' },
+              { id: 's2', name: 'JavaScript', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+            ],
+            learn: [
+              { id: 's3', name: 'C++', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+              { id: 's4', name: 'Python', category: 'Programming', type: 'learn', proficiency: 'Beginner' },
+            ],
+          },
+          connection: null,
+        },
+        match: {
+          studentId: 'student-b',
+          score: 82,
+          isReciprocal: true,
+          sameCollege: true,
+          overlappingSlots: ['Mon Afternoon'],
+          matchedSkills: {
+            theyTeachYouWant: [{ skill: 'React', studentLevel: 'Beginner', peerLevel: 'Advanced' }],
+            youTeachTheyWant: [{ skill: 'C++', studentLevel: 'Intermediate', peerLevel: 'Beginner' }],
+          },
+          explanation: 'Reciprocal React/C++ exchange.',
+          reasons: [],
+        },
+      },
+    ],
+    [],
+    'self-user',
+  );
+
+  assert.equal(peers.length, 2, 'Self must be excluded');
+  assert.equal(peers[0].id, 'student-b');
+  assert.equal(peers[0].matchScore, 82);
+  assert.equal(peers[0].isReciprocal, true);
+  assert.deepEqual(
+    peers[0].teaches.map((t) => `${t.name}:${t.level}`),
+    ['React:Advanced', 'JavaScript:Intermediate'],
+  );
+  assert.deepEqual(
+    peers[0].wants.map((w) => `${w.name}:${w.level}`),
+    ['C++:Beginner', 'Python:Beginner'],
+  );
+  assert.equal(peers[0].matchedTheyTeachYouWant?.[0].skill, 'React');
+  assert.equal(peers[0].matchedYouTeachTheyWant?.[0].skill, 'C++');
+
+  assert.equal(peers[1].id, 'student-empty');
+  assert.equal(peers[1].matchScore, 0);
+  assert.equal(peers[1].teaches.length, 0);
+  assert.equal(peers[1].wants.length, 0);
+  assert.match(peers[1].matchExplanation || '', /has not added teaching or learning skills/i);
+});
+

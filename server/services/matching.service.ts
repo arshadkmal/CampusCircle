@@ -4,13 +4,16 @@ import { ConnectionModel } from '../models/Connection.model';
 import { IAvailabilitySlot, IProfile, ProfileModel } from '../models/Profile.model';
 import { SkillModel, SkillProficiency, SkillType } from '../models/Skill.model';
 import { formatPublicProfile } from './auth.service';
+import { formatPublicSkill } from './skill.service';
 
 export interface MatchSkillDTO {
+  id?: string;
   name: string;
   normalizedName: string;
   category: string;
   type: SkillType;
   proficiency: SkillProficiency;
+  description?: string;
 }
 
 export interface MatchStudentDTO {
@@ -68,6 +71,80 @@ const PROFICIENCY_RANK: Record<SkillProficiency, number> = {
   Advanced: 3,
 };
 
+const SKILL_CANONICAL_ALIASES: Record<string, string> = {
+  'react.js': 'react',
+  reactjs: 'react',
+  'react js': 'react',
+  'node.js': 'node.js',
+  nodejs: 'node.js',
+  'node js': 'node.js',
+  'express.js': 'express',
+  expressjs: 'express',
+  js: 'javascript',
+  javascript: 'javascript',
+  ts: 'typescript',
+  typescript: 'typescript',
+  cpp: 'c++',
+  'c++': 'c++',
+  csharp: 'c#',
+  'c#': 'c#',
+  python3: 'python',
+  'python 3': 'python',
+  html5: 'html',
+  css3: 'css',
+  mongo: 'mongodb',
+  mongodb: 'mongodb',
+  postgres: 'postgresql',
+  postgresql: 'postgresql',
+  'git and github': 'git & github',
+  'git / github': 'git & github',
+  'git/github': 'git & github',
+  'git & github': 'git & github',
+  'data structures & algorithms': 'dsa',
+  'data structures and algorithms': 'dsa',
+  dsa: 'dsa',
+};
+
+export function normalizeCanonicalSkillName(raw: string): string {
+  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  return SKILL_CANONICAL_ALIASES[cleaned] ?? cleaned;
+}
+
+function extractSkillKeys(raw: string): string[] {
+  const canonical = normalizeCanonicalSkillName(raw);
+  const keys = new Set<string>();
+  if (canonical) keys.add(canonical);
+
+  // Split compound skills like "Git & GitHub" or "HTML / CSS" into exact component tokens
+  if (/[&/,]|\band\b/.test(canonical)) {
+    const parts = canonical
+      .split(/\s*(?:&|\/|,|\band\b)\s*/i)
+      .map((part) => normalizeCanonicalSkillName(part))
+      .filter((part) => part.length >= 2);
+    for (const part of parts) {
+      keys.add(part);
+    }
+  }
+  return Array.from(keys);
+}
+
+export function doSkillsMatch(skillNameA: string, skillNameB: string): boolean {
+  const keysA = extractSkillKeys(skillNameA);
+  if (keysA.length === 0) return false;
+  const keysB = new Set(extractSkillKeys(skillNameB));
+  return keysA.some((k) => keysB.has(k));
+}
+
+export function isSameCollege(collegeA: string, collegeB: string): boolean {
+  const normA = collegeA.trim().toLowerCase().replace(/\s+/g, ' ');
+  const normB = collegeB.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const shorter = normA.length <= normB.length ? normA : normB;
+  const longer = normA.length <= normB.length ? normB : normA;
+  return shorter.length >= 10 && (longer.startsWith(`${shorter} `) || longer.startsWith(`${shorter},`));
+}
+
 export function findOverlappingAvailability(
   slotsA: IAvailabilitySlot[],
   slotsB: IAvailabilitySlot[],
@@ -108,26 +185,38 @@ export function evaluateStudentMatch(
   const candidateLearn = candidate.skills.filter((s) => s.type === 'learn');
 
   const theyTeachYouWant: MatchRecommendation['matchedSkills']['theyTeachYouWant'] = [];
+  const seenLearnMatches = new Set<string>();
   for (const want of studentLearn) {
-    const taught = candidateTeach.find((t) => t.normalizedName === want.normalizedName);
+    const wantKey = want.normalizedName || want.name;
+    const taught = candidateTeach.find((t) => doSkillsMatch(t.normalizedName || t.name, wantKey));
     if (taught) {
-      theyTeachYouWant.push({
-        skill: taught.name,
-        studentLevel: want.proficiency,
-        peerLevel: taught.proficiency,
-      });
+      const dedupeKey = normalizeCanonicalSkillName(taught.name);
+      if (!seenLearnMatches.has(dedupeKey)) {
+        seenLearnMatches.add(dedupeKey);
+        theyTeachYouWant.push({
+          skill: taught.name,
+          studentLevel: want.proficiency,
+          peerLevel: taught.proficiency,
+        });
+      }
     }
   }
 
   const youTeachTheyWant: MatchRecommendation['matchedSkills']['youTeachTheyWant'] = [];
+  const seenTeachMatches = new Set<string>();
   for (const teach of studentTeach) {
-    const wanted = candidateLearn.find((w) => w.normalizedName === teach.normalizedName);
+    const teachKey = teach.normalizedName || teach.name;
+    const wanted = candidateLearn.find((w) => doSkillsMatch(w.normalizedName || w.name, teachKey));
     if (wanted) {
-      youTeachTheyWant.push({
-        skill: teach.name,
-        studentLevel: teach.proficiency,
-        peerLevel: wanted.proficiency,
-      });
+      const dedupeKey = normalizeCanonicalSkillName(teach.name);
+      if (!seenTeachMatches.has(dedupeKey)) {
+        seenTeachMatches.add(dedupeKey);
+        youTeachTheyWant.push({
+          skill: teach.name,
+          studentLevel: teach.proficiency,
+          peerLevel: wanted.proficiency,
+        });
+      }
     }
   }
 
@@ -141,11 +230,11 @@ export function evaluateStudentMatch(
   if (theyTeachYouWant.length > 0) {
     const skillPoints = Math.min(48, 36 + (theyTeachYouWant.length - 1) * 12);
     score += skillPoints;
-    const primary = theyTeachYouWant[0];
+    const skillList = theyTeachYouWant.map((p) => `${p.skill} (${p.peerLevel})`).join(', ');
     reasons.push({
       factor: 'skill_match',
       points: skillPoints,
-      detail: `You want to learn ${primary.skill}, and ${candidate.name} can teach ${primary.skill} (${primary.peerLevel}).`,
+      detail: `You want to learn ${theyTeachYouWant.map((p) => p.skill).join(', ')}, and ${candidate.name} can teach ${skillList}.`,
     });
 
     let bestSuitabilityPoints = 0;
@@ -179,23 +268,52 @@ export function evaluateStudentMatch(
   } else {
     const mentorPoints = Math.min(34, 24 + (youTeachTheyWant.length - 1) * 10);
     score += mentorPoints;
-    const primary = youTeachTheyWant[0];
+    const teachList = youTeachTheyWant.map((p) => `${p.skill} (${p.studentLevel})`).join(', ');
     reasons.push({
       factor: 'skill_match',
       points: mentorPoints,
-      detail: `You can teach ${primary.skill} (${primary.studentLevel}), which ${candidate.name} wants to learn.`,
+      detail: `You can teach ${teachList}, which ${candidate.name} wants to learn.`,
     });
+
+    let bestSuitabilityPoints = 0;
+    let suitabilityDetail = '';
+    for (const pair of youTeachTheyWant) {
+      const gap = PROFICIENCY_RANK[pair.studentLevel] - PROFICIENCY_RANK[pair.peerLevel];
+      if (gap >= 2) {
+        bestSuitabilityPoints = Math.max(bestSuitabilityPoints, 10);
+        suitabilityDetail = `Your ${pair.studentLevel} level in ${pair.skill} is ideal for ${candidate.name}'s ${pair.peerLevel} goal.`;
+      } else if (gap === 1) {
+        if (bestSuitabilityPoints < 7) {
+          bestSuitabilityPoints = 7;
+          suitabilityDetail = `Your ${pair.studentLevel} level in ${pair.skill} is a helpful step ahead of ${candidate.name}'s ${pair.peerLevel} goal.`;
+        }
+      } else if (gap === 0 && pair.studentLevel !== 'Beginner') {
+        if (bestSuitabilityPoints < 4) {
+          bestSuitabilityPoints = 4;
+          suitabilityDetail = `Both of you are at ${pair.studentLevel} level in ${pair.skill} for peer practice.`;
+        }
+      }
+    }
+
+    if (bestSuitabilityPoints > 0) {
+      score += bestSuitabilityPoints;
+      reasons.push({
+        factor: 'proficiency_suitability',
+        points: bestSuitabilityPoints,
+        detail: suitabilityDetail,
+      });
+    }
   }
 
   const isReciprocal = theyTeachYouWant.length > 0 && youTeachTheyWant.length > 0;
   if (isReciprocal) {
     const reciprocalPoints = Math.min(25, 19 + (youTeachTheyWant.length - 1) * 6);
     score += reciprocalPoints;
-    const teachPair = youTeachTheyWant[0];
+    const teachList = youTeachTheyWant.map((p) => `${p.skill} (${p.studentLevel})`).join(', ');
     reasons.push({
       factor: 'reciprocal_exchange',
       points: reciprocalPoints,
-      detail: `Reciprocal exchange: you can teach ${teachPair.skill} (${teachPair.studentLevel}), which ${candidate.name} wants to learn.`,
+      detail: `Reciprocal exchange: you can teach ${teachList}, which ${candidate.name} wants to learn.`,
     });
   }
 
@@ -211,8 +329,7 @@ export function evaluateStudentMatch(
     });
   }
 
-  const sameCollege =
-    student.college.trim().toLowerCase() === candidate.college.trim().toLowerCase();
+  const sameCollege = isSameCollege(student.college, candidate.college);
   if (sameCollege) {
     score += 10;
     reasons.push({
@@ -248,10 +365,7 @@ export function rankStudentMatches(
   const results: Array<{ candidate: MatchStudentDTO; match: MatchRecommendation }> = [];
 
   for (const candidate of candidates) {
-    if (
-      options.sameCollegeOnly &&
-      candidate.college.trim().toLowerCase() !== student.college.trim().toLowerCase()
-    ) {
+    if (options.sameCollegeOnly && !isSameCollege(candidate.college, student.college)) {
       continue;
     }
     const match = evaluateStudentMatch(student, candidate);
@@ -282,9 +396,6 @@ export async function getRecommendationsForStudent(
     user: { $ne: new mongoose.Types.ObjectId(userId) },
     publicDirectory: true,
   };
-  if (options.sameCollegeOnly) {
-    candidateFilter.college = currentProfile.college;
-  }
 
   const candidateProfiles = await ProfileModel.find(candidateFilter);
   const relevantUserIds = [
@@ -293,7 +404,9 @@ export async function getRecommendationsForStudent(
   ];
 
   const [allSkills, connections] = await Promise.all([
-    SkillModel.find({ user: { $in: relevantUserIds } }).lean(),
+    SkillModel.find({ user: { $in: relevantUserIds } })
+      .sort({ createdAt: -1 })
+      .lean(),
     ConnectionModel.find({
       status: { $in: ['pending', 'accepted'] },
       $or: [{ sender: userId }, { receiver: userId }],
@@ -305,11 +418,13 @@ export async function getRecommendationsForStudent(
     const uid = s.user.toString();
     const list = skillsByUser.get(uid) ?? [];
     list.push({
+      id: s._id.toString(),
       name: s.name,
-      normalizedName: s.normalizedName,
+      normalizedName: (s.normalizedName || s.name || '').trim().toLowerCase(),
       category: s.category,
       type: s.type,
       proficiency: s.proficiency,
+      description: s.description ?? '',
     });
     skillsByUser.set(uid, list);
   }
@@ -353,8 +468,8 @@ export async function getRecommendationsForStudent(
       student: {
         ...formatPublicProfile(rawProfile),
         skills: {
-          teach: candidate.skills.filter((s) => s.type === 'teach'),
-          learn: candidate.skills.filter((s) => s.type === 'learn'),
+          teach: candidate.skills.filter((s) => s.type === 'teach').map(formatPublicSkill),
+          learn: candidate.skills.filter((s) => s.type === 'learn').map(formatPublicSkill),
         },
         connection: connectionByUser.get(candidate.id) ?? null,
       },

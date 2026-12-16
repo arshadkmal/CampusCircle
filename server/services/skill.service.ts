@@ -17,6 +17,32 @@ export interface UpdateSkillInput {
   description?: string;
 }
 
+export interface PublicSkillDTO {
+  id: string;
+  name: string;
+  category: string;
+  type: SkillType;
+  proficiency: SkillProficiency;
+  description: string;
+}
+
+export function formatPublicSkill(
+  skill: Pick<ISkill, 'name' | 'category' | 'type' | 'proficiency'> & {
+    _id?: { toString(): string } | string;
+    id?: string;
+    description?: string;
+  },
+): PublicSkillDTO {
+  return {
+    id: skill.id ?? (skill._id ? skill._id.toString() : ''),
+    name: skill.name,
+    category: skill.category,
+    type: skill.type,
+    proficiency: skill.proficiency,
+    description: skill.description ?? '',
+  };
+}
+
 export async function listUserSkills(userId: string, type?: SkillType): Promise<ISkill[]> {
   const filter: Record<string, unknown> = { user: userId };
   if (type) filter.type = type;

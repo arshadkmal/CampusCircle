@@ -3,6 +3,7 @@ import { IAvailabilitySlot, IProfile, ProfileModel } from '../models/Profile.mod
 import { SkillModel } from '../models/Skill.model';
 import { UserModel } from '../models/User.model';
 import { formatPrivateStudent, formatPublicProfile } from './auth.service';
+import { formatPublicSkill } from './skill.service';
 
 export interface ProfileUpdateInput {
   name?: string;
@@ -125,8 +126,8 @@ export async function getPublicStudentProfile(targetUserId: string, viewerId: st
     return {
       profile: formatPrivateStudent(user, profile),
       skills: {
-        teach: skills.filter((s) => s.type === 'teach'),
-        learn: skills.filter((s) => s.type === 'learn'),
+        teach: skills.filter((s) => s.type === 'teach').map(formatPublicSkill),
+        learn: skills.filter((s) => s.type === 'learn').map(formatPublicSkill),
       },
     };
   }
@@ -134,8 +135,8 @@ export async function getPublicStudentProfile(targetUserId: string, viewerId: st
   return {
     profile: formatPublicProfile(profile),
     skills: {
-      teach: skills.filter((s) => s.type === 'teach'),
-      learn: skills.filter((s) => s.type === 'learn'),
+      teach: skills.filter((s) => s.type === 'teach').map(formatPublicSkill),
+      learn: skills.filter((s) => s.type === 'learn').map(formatPublicSkill),
     },
   };
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Avatar } from '../components/Avatar';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
+import { StudentPeerCard } from '../components/StudentPeerCard';
 import { Proficiency, StudentPeer } from '../types';
 import { filterAndSortPeers } from '../utils/campusLogic';
 
@@ -207,126 +207,15 @@ export function DiscoverStudentsView({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg items-stretch">
           {filteredPeers.map((peer) => (
-            <article
+            <StudentPeerCard
               key={peer.id}
-              className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md"
-            >
-              <div className="flex flex-col gap-gutter-md">
-                <header className="flex items-start justify-between gap-gutter-sm">
-                  <button
-                    type="button"
-                    onClick={() => onOpenStudent(peer)}
-                    className="flex items-center gap-gutter-sm text-left cursor-pointer group min-w-0"
-                  >
-                    <Avatar name={peer.name} src={peer.avatarUrl} sizeClass="w-11 h-11" />
-                    <div className="min-w-0">
-                      <h2 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface group-hover:text-light-primary dark:group-hover:text-dark-primary truncate">
-                        {peer.name}
-                      </h2>
-                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                        {peer.major} · {peer.year}
-                      </p>
-                    </div>
-                  </button>
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span className="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-mono text-label-sm tabular-nums">
-                      {peer.matchScore}% match
-                    </span>
-                    {peer.isReciprocal && (
-                      <span className="font-label text-label-sm text-light-primary dark:text-dark-primary">
-                        Reciprocal swap
-                      </span>
-                    )}
-                  </div>
-                </header>
-
-                <div className="p-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-                  <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-                    {peer.matchExplanation ? (
-                      peer.matchExplanation
-                    ) : (
-                      <>
-                        {peer.matchReasonLead}
-                        <strong className="font-semibold">{peer.matchHighlightA}</strong>
-                        {peer.matchReasonMid}
-                        <strong className="font-semibold">{peer.matchHighlightB}</strong>.
-                      </>
-                    )}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-gutter-xs">
-                  {peer.teaches.map((skill) => (
-                    <span
-                      key={`t-${skill.name}`}
-                      className="px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-sm"
-                    >
-                      Teaches: {skill.name}
-                    </span>
-                  ))}
-                  {peer.wants.slice(0, 1).map((skill) => (
-                    <span
-                      key={`w-${skill.name}`}
-                      className="px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm"
-                    >
-                      Wants: {skill.name}
-                    </span>
-                  ))}
-                </div>
-
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                  {peer.rating.toFixed(1)} rating · {peer.sessionsCompleted} sessions ·{' '}
-                  {peer.availability.length > 0
-                    ? peer.availability.slice(0, 2).join(', ')
-                    : 'Availability not set'}
-                </p>
-              </div>
-
-              <footer className="flex items-center gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
-                {peer.connectionStatus === 'connected' ? (
-                  <button
-                    type="button"
-                    onClick={() => onScheduleWithPeer(peer.name)}
-                    className="flex-1 py-gutter-sm px-gutter-md rounded bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-lg cursor-pointer"
-                  >
-                    Schedule 1:1
-                  </button>
-                ) : peer.connectionStatus === 'sent' ? (
-                  <button
-                    type="button"
-                    disabled
-                    className="flex-1 py-gutter-sm px-gutter-md rounded bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg cursor-default"
-                  >
-                    Request Sent
-                  </button>
-                ) : peer.connectionStatus === 'incoming' ? (
-                  <button
-                    type="button"
-                    onClick={() => onAcceptRequest(peer.id)}
-                    className="flex-1 py-gutter-sm px-gutter-md rounded bg-light-tertiary dark:bg-dark-tertiary text-light-on-tertiary dark:text-dark-on-tertiary font-label text-label-lg hover:opacity-95 cursor-pointer"
-                  >
-                    Accept Request
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onSendRequest(peer.id)}
-                    className="flex-1 py-gutter-sm px-gutter-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 cursor-pointer"
-                  >
-                    Send Request
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onOpenStudent(peer)}
-                  aria-label={`View details for ${peer.name}`}
-                  className="py-gutter-sm px-gutter-md rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-label text-label-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high cursor-pointer"
-                >
-                  Details
-                </button>
-              </footer>
-            </article>
+              peer={peer}
+              onOpenStudent={onOpenStudent}
+              onSendRequest={onSendRequest}
+              onAcceptRequest={onAcceptRequest}
+              onOpenScheduleModal={onScheduleWithPeer}
+              showStatsRow
+            />
           ))}
         </div>
       )}
