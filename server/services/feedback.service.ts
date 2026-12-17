@@ -12,7 +12,10 @@ export interface SubmitFeedbackInput {
   comment: string;
 }
 
-async function recalculateRecipientRating(toUserId: string): Promise<void> {
+export async function recalculateRecipientRating(toUserId: string): Promise<{
+  averageRating: number;
+  ratingsCount: number;
+}> {
   const stats = await FeedbackModel.aggregate<{ avgRating: number; count: number }>([
     { $match: { toUser: new mongoose.Types.ObjectId(toUserId) } },
     {
@@ -24,16 +27,29 @@ async function recalculateRecipientRating(toUserId: string): Promise<void> {
     },
   ]);
 
-  if (stats.length > 0) {
-    const rounded = Math.round(stats[0].avgRating * 10) / 10;
-    await ProfileModel.findOneAndUpdate(
-      { user: toUserId },
-      {
-        averageRating: rounded,
-        ratingsCount: stats[0].count,
+  const averageRating = stats.length > 0 ? Math.round(stats[0].avgRating * 10) / 10 : 0;
+  const ratingsCount = stats.length > 0 ? stats[0].count : 0;
+
+  await ProfileModel.findOneAndUpdate(
+    { user: toUserId },
+    {
+      $set: {
+        averageRating,
+        ratingsCount,
       },
-    );
-  }
+    },
+  );
+
+  return { averageRating, ratingsCount };
+}
+
+function isDuplicateKeyError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: number }).code === 11000
+  );
 }
 
 export async function submitFeedback(fromUserId: string, input: SubmitFeedbackInput) {
@@ -85,13 +101,27 @@ export async function submitFeedback(fromUserId: string, input: SubmitFeedbackIn
     );
   }
 
-  const created = await FeedbackModel.create({
-    session: input.sessionId,
-    fromUser: fromUserId,
-    toUser: input.toUserId,
-    rating: input.rating,
-    comment: input.comment.trim(),
-  });
+  let created;
+  try {
+    created = await FeedbackModel.create({
+      session: input.sessionId,
+      fromUser: fromUserId,
+      toUser: input.toUserId,
+      rating: input.rating,
+      comment: input.comment.trim(),
+    });
+  } catch (err) {
+    if (isDuplicateKeyError(err)) {
+      // Ensure profile aggregates reflect actual Feedback records even after a concurrent insert race
+      await recalculateRecipientRating(input.toUserId).catch(() => undefined);
+      throw new AppError(
+        409,
+        'You have already submitted feedback for this student on this session.',
+        'DUPLICATE_FEEDBACK',
+      );
+    }
+    throw err;
+  }
 
   await recalculateRecipientRating(input.toUserId);
 

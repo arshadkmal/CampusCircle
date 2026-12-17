@@ -22,8 +22,10 @@ export function maskMongoUri(uri: string): string {
   return uri.replace(/(mongodb(?:\+srv)?:\/\/)([^@/]+)@/, '$1<redacted>@');
 }
 
-function sanitizeErrorMessage(message: string): string {
-  return maskMongoUri(message);
+export function sanitizeErrorMessage(message: string): string {
+  return maskMongoUri(message)
+    .replace(/(password|passwd|pwd|secret|token)\s*[:=]\s*[^\s,;]+/gi, '$1=<redacted>')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer <redacted>');
 }
 
 function hasExplicitDatabaseName(uri: string): boolean {
@@ -122,6 +124,9 @@ function registerConnectionListeners(): void {
   });
 
   mongoose.connection.on('disconnected', () => {
+    if (!lastConnectionError) {
+      lastConnectionError = 'MongoDB connection was disconnected.';
+    }
     console.warn('[CampusCircle Atlas] Mongoose disconnected from MongoDB.');
   });
 

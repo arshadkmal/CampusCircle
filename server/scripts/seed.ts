@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { connectDatabase, disconnectDatabase } from '../config/database';
 import { env } from '../config/env';
@@ -12,29 +14,123 @@ import {
   UserModel,
 } from '../models';
 
+export const PRODUCTION_SEED_CONFIRMATION_TOKEN = 'I_UNDERSTAND_PRODUCTION_SEED';
+
+export type SeedGuardResult =
+  | { allowed: true; demoPassword: string }
+  | { allowed: false; code: 'PRODUCTION_BLOCKED' | 'MISSING_PASSWORD' | 'WEAK_PASSWORD'; reason: string };
+
+/**
+ * Validates security preconditions before running the CampusCircle database seed script:
+ * 1. Prohibits production execution unless explicit intentional opt-in flags are both set.
+ * 2. Requires an explicit strong SEED_DEMO_PASSWORD environment variable (no hardcoded fallback).
+ * 3. Never echoes or returns credentials in error reasons.
+ */
+export function validateSeedExecutionGuard(
+  envVars: Record<string, string | undefined> = process.env,
+): SeedGuardResult {
+  const nodeEnv = (envVars.NODE_ENV || 'development').trim().toLowerCase();
+  if (nodeEnv === 'production') {
+    const allowProd = (envVars.ALLOW_PRODUCTION_SEED || '').trim() === 'true';
+    const confirmProd =
+      (envVars.CONFIRM_PRODUCTION_SEED || '').trim() === PRODUCTION_SEED_CONFIRMATION_TOKEN;
+    if (!allowProd || !confirmProd) {
+      return {
+        allowed: false,
+        code: 'PRODUCTION_BLOCKED',
+        reason:
+          'Seed aborted: seeding is blocked when NODE_ENV=production. Only run against non-production databases or provide explicit ALLOW_PRODUCTION_SEED=true and CONFIRM_PRODUCTION_SEED confirmation.',
+      };
+    }
+  }
+
+  const rawPassword = (envVars.SEED_DEMO_PASSWORD || '').trim();
+  if (!rawPassword) {
+    return {
+      allowed: false,
+      code: 'MISSING_PASSWORD',
+      reason:
+        'Seed aborted: SEED_DEMO_PASSWORD environment variable is required. Hardcoded default passwords are prohibited.',
+    };
+  }
+
+  const hasMinLen = rawPassword.length >= 12;
+  const hasUpper = /[A-Z]/.test(rawPassword);
+  const hasLower = /[a-z]/.test(rawPassword);
+  const hasDigit = /\d/.test(rawPassword);
+  const hasSymbol = /[^A-Za-z0-9]/.test(rawPassword);
+  if (!hasMinLen || !hasUpper || !hasLower || !hasDigit || !hasSymbol) {
+    return {
+      allowed: false,
+      code: 'WEAK_PASSWORD',
+      reason:
+        'Seed aborted: SEED_DEMO_PASSWORD must be at least 12 characters and include uppercase, lowercase, number, and symbol characters.',
+    };
+  }
+
+  return { allowed: true, demoPassword: rawPassword };
+}
+
+/**
+ * Checks all 7 CampusCircle collections so an existing database is never accidentally overwritten.
+ */
+export async function checkDatabaseEmptyForSeed(): Promise<{
+  isEmpty: boolean;
+  nonEmptyCollections: Array<{ collection: string; count: number }>;
+}> {
+  const checks = await Promise.all([
+    UserModel.countDocuments().then((count) => ({ collection: 'users', count })),
+    ProfileModel.countDocuments().then((count) => ({ collection: 'profiles', count })),
+    SkillModel.countDocuments().then((count) => ({ collection: 'skills', count })),
+    ConnectionModel.countDocuments().then((count) => ({ collection: 'connections', count })),
+    SkillCircleModel.countDocuments().then((count) => ({ collection: 'skillcircles', count })),
+    SessionModel.countDocuments().then((count) => ({ collection: 'sessions', count })),
+    FeedbackModel.countDocuments().then((count) => ({ collection: 'feedback', count })),
+  ]);
+
+  const nonEmptyCollections = checks.filter((item) => item.count > 0);
+  return {
+    isEmpty: nonEmptyCollections.length === 0,
+    nonEmptyCollections,
+  };
+}
+
 /**
  * Seeds Microtek College BCA, MCA, and BSc IT sample records across all 7 ER collections
- * in MongoDB Atlas: Users, Profiles, Skills, Connections, SkillCircles, Sessions, Feedback.
+ * in MongoDB: Users, Profiles, Skills, Connections, SkillCircles, Sessions, Feedback.
  *
- * Usage:
- *   MONGODB_URI="mongodb+srv://<user>:<pass>@<cluster>.mongodb.net/campuscircle?retryWrites=true&w=majority" npm run seed
+ * Security & Safety Safeguards:
+ * - Blocked in NODE_ENV=production unless explicit double confirmation is provided.
+ * - Requires explicit strong SEED_DEMO_PASSWORD via environment variable (no hardcoded fallback).
+ * - Aborts safely without modifying data if ANY of the 7 collections already contains records.
+ * - Never prints credentials or MONGODB_URI to logs.
  */
-async function seedDatabase(): Promise<void> {
-  const connected = await connectDatabase();
-  if (!connected) {
-    console.error('Seed aborted: set MONGODB_URI to your MongoDB Atlas connection string first.');
+export async function seedDatabase(): Promise<void> {
+  const guard = validateSeedExecutionGuard(process.env);
+  if (!guard.allowed) {
+    console.error(guard.reason);
     process.exit(1);
   }
 
-  const existingCount = await UserModel.countDocuments();
-  if (existingCount > 0) {
-    console.log(`Database already has ${existingCount} user records. Skipping seed.`);
+  const connected = await connectDatabase();
+  if (!connected) {
+    console.error('Seed aborted: set MONGODB_URI to your target MongoDB connection string first.');
+    process.exit(1);
+  }
+
+  const dbCheck = await checkDatabaseEmptyForSeed();
+  if (!dbCheck.isEmpty) {
+    const summary = dbCheck.nonEmptyCollections
+      .map((item) => `${item.collection}=${item.count}`)
+      .join(', ');
+    console.log(
+      `Seed aborted to prevent overwriting existing data. Non-empty collections detected: ${summary}.`,
+    );
     await disconnectDatabase();
     return;
   }
 
-  const demoPassword = process.env.SEED_DEMO_PASSWORD || 'Microtek@2026';
-  const passwordHash = await bcrypt.hash(demoPassword, env.bcryptRounds);
+  const passwordHash = await bcrypt.hash(guard.demoPassword, env.bcryptRounds);
 
   // 1. Users (Auth identity only — zero profile duplication)
   const [aaravUser, ananyaUser, rohanUser, priyaUser, vikramUser] = await UserModel.create([
@@ -281,12 +377,19 @@ async function seedDatabase(): Promise<void> {
   ]);
 
   console.log(
-    'Seeded Microtek College sample records across all 7 MongoDB Atlas collections (Users, Profiles, Skills, Connections, SkillCircles, Sessions, Feedback).',
+    'Seeded Microtek College sample records across all 7 MongoDB collections (Users, Profiles, Skills, Connections, SkillCircles, Sessions, Feedback).',
   );
   await disconnectDatabase();
 }
 
-seedDatabase().catch((err) => {
-  console.error('Seed failed:', err);
-  process.exit(1);
-});
+const isDirectExecution =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectExecution) {
+  seedDatabase().catch((err) => {
+    const safeMsg = err instanceof Error ? err.message : 'Unexpected seed error';
+    console.error(`Seed failed: ${safeMsg}`);
+    process.exit(1);
+  });
+}

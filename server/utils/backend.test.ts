@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
-import { isValidMongoUri, maskMongoUri } from '../config/database';
+import { isValidMongoUri, maskMongoUri, sanitizeErrorMessage } from '../config/database';
 import { assertProductionConfig } from '../config/env';
+import {
+  PRODUCTION_SEED_CONFIRMATION_TOKEN,
+  validateSeedExecutionGuard,
+} from '../scripts/seed';
 import {
   buildConnectionPairKey,
   ConnectionModel,
@@ -483,5 +487,66 @@ test('doSkillsMatch handles aliases and compound skills without false positives,
   );
   assert.ok(matchAB.score >= 70 && matchAC.score >= 70);
 });
+
+test('seed script security guard blocks production by default, rejects missing/weak passwords, and never leaks credentials', () => {
+  const strongPassword = 'CampusCircle#Seed2026!';
+
+  // Production blocked by default even with strong password
+  const prodBlocked = validateSeedExecutionGuard({
+    NODE_ENV: 'production',
+    SEED_DEMO_PASSWORD: strongPassword,
+  });
+  assert.equal(prodBlocked.allowed, false);
+  if (!prodBlocked.allowed) {
+    assert.equal(prodBlocked.code, 'PRODUCTION_BLOCKED');
+    assert.ok(!prodBlocked.reason.includes(strongPassword));
+  }
+
+  // Production blocked if only ALLOW_PRODUCTION_SEED is set without confirmation token
+  const prodPartial = validateSeedExecutionGuard({
+    NODE_ENV: 'production',
+    ALLOW_PRODUCTION_SEED: 'true',
+    SEED_DEMO_PASSWORD: strongPassword,
+  });
+  assert.equal(prodPartial.allowed, false);
+
+  // Production allowed ONLY with explicit double opt-in and strong password
+  const prodExplicit = validateSeedExecutionGuard({
+    NODE_ENV: 'production',
+    ALLOW_PRODUCTION_SEED: 'true',
+    CONFIRM_PRODUCTION_SEED: PRODUCTION_SEED_CONFIRMATION_TOKEN,
+    SEED_DEMO_PASSWORD: strongPassword,
+  });
+  assert.equal(prodExplicit.allowed, true);
+
+  // Missing password rejected (no hardcoded fallback)
+  const missingPw = validateSeedExecutionGuard({
+    NODE_ENV: 'development',
+  });
+  assert.equal(missingPw.allowed, false);
+  if (!missingPw.allowed) {
+    assert.equal(missingPw.code, 'MISSING_PASSWORD');
+  }
+
+  // Weak password rejected and never echoed
+  const weakPw = validateSeedExecutionGuard({
+    NODE_ENV: 'development',
+    SEED_DEMO_PASSWORD: 'weakpassword',
+  });
+  assert.equal(weakPw.allowed, false);
+  if (!weakPw.allowed) {
+    assert.equal(weakPw.code, 'WEAK_PASSWORD');
+    assert.ok(!weakPw.reason.includes('weakpassword'));
+  }
+
+  // Error sanitization redacts MongoDB URIs, password params, and bearer tokens
+  const sanitized = sanitizeErrorMessage(
+    'Failed mongodb+srv://alice:TopSecret99!@cluster0.mongodb.net/campuscircle with password=AnotherSecret and Bearer eyJhbGciOi.payload.sig',
+  );
+  assert.ok(!sanitized.includes('TopSecret99!'));
+  assert.ok(!sanitized.includes('AnotherSecret'));
+  assert.ok(!sanitized.includes('eyJhbGciOi'));
+});
+
 
 

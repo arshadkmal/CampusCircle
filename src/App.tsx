@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MobileNav } from './components/MobileNav';
 import {
   CreateSessionFormPayload,
@@ -33,7 +33,17 @@ import {
   normalizeAvailabilitySlots,
 } from './services/adapters';
 import { ApiError } from './services/api';
-import { ApiStudentProfile } from './services/apiTypes';
+import {
+  ApiConnectionRecord,
+  ApiDiscoveredStudent,
+  ApiFeedbackEntry,
+  ApiMatchedStudentEntry,
+  ApiProgressSummary,
+  ApiSession,
+  ApiSkill,
+  ApiSkillCircle,
+  ApiStudentProfile,
+} from './services/apiTypes';
 import { authService } from './services/authService';
 import { circleService } from './services/circleService';
 import { connectionService } from './services/connectionService';
@@ -63,6 +73,14 @@ import {
   calculateTrackPercent,
   computeCircleAfterMembershipToggle,
 } from './utils/campusLogic';
+import {
+  buildInitialRegistrationSkills,
+  PendingInitialSkill,
+  resolveWorkspaceSettledModules,
+  retryPendingInitialSkills,
+  WORKSPACE_MODULE_LABELS,
+  WorkspaceModuleKey,
+} from './utils/workspaceResilience';
 import { CircleDetailsView } from './views/CircleDetailsView';
 import { ConnectionsView } from './views/ConnectionsView';
 import { DashboardView } from './views/DashboardView';
@@ -219,7 +237,35 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
   const [workspaceError, setWorkspaceError] = useState<{ title: string; message: string } | null>(
     null,
   );
+  const [moduleErrors, setModuleErrors] = useState<Partial<Record<WorkspaceModuleKey, string>>>({});
+  const [retryingModules, setRetryingModules] = useState<
+    Partial<Record<WorkspaceModuleKey, boolean>>
+  >({});
+  const [pendingInitialSkills, setPendingInitialSkills] = useState<PendingInitialSkill[]>([]);
+  const [retryingInitialSkills, setRetryingInitialSkills] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const liveCacheRef = useRef<{
+    profile: ApiStudentProfile | null;
+    skills: ApiSkill[];
+    students: ApiDiscoveredStudent[];
+    matches: ApiMatchedStudentEntry[];
+    connections: ApiConnectionRecord[];
+    circles: ApiSkillCircle[];
+    sessions: ApiSession[];
+    progress: ApiProgressSummary | null;
+    feedback: { received: ApiFeedbackEntry[]; given: ApiFeedbackEntry[] };
+  }>({
+    profile: null,
+    skills: [],
+    students: [],
+    matches: [],
+    connections: [],
+    circles: [],
+    sessions: [],
+    progress: null,
+    feedback: { received: [], given: [] },
+  });
 
   const isDemoMode = mode === 'demo';
 
@@ -282,30 +328,111 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
   // Bind global 401 session-expired handler
   useEffect(() => {
     onBindSessionExpired(() => {
+      liveCacheRef.current = {
+        profile: null,
+        skills: [],
+        students: [],
+        matches: [],
+        connections: [],
+        circles: [],
+        sessions: [],
+        progress: null,
+        feedback: { received: [], given: [] },
+      };
+      setModuleErrors({});
+      setPendingInitialSkills([]);
       setState(createEmptyLiveState(uiPrefs));
       setRoute('login');
       pushToast('warning', 'Session expired', 'Please sign in again to continue.');
     });
   }, [onBindSessionExpired, pushToast, uiPrefs]);
 
-  // Load all real MongoDB workspace data for authenticated live user
+  const rebuildLiveStateFromCache = useCallback(
+    (fallbackProfile?: ApiStudentProfile) => {
+      const cache = liveCacheRef.current;
+      const apiProfile = cache.profile || fallbackProfile;
+      if (!apiProfile) return;
+
+      const adaptedProfile = adaptApiProfile(apiProfile);
+      const teachSkills = cache.skills.filter((s) => s.type === 'teach').map(adaptApiSkill);
+      const learnSkills = cache.skills.filter((s) => s.type === 'learn').map(adaptApiSkill);
+
+      const peers = adaptDiscoveredAndMatchedPeers(
+        cache.students,
+        cache.matches,
+        cache.connections,
+        apiProfile.id,
+      );
+
+      const circles = cache.circles.map((c) => adaptApiCircle(c, apiProfile.id));
+
+      const receivedEntries = cache.feedback.received.map((f) => adaptApiFeedback(f, 'received'));
+      const givenEntries = cache.feedback.given.map((f) => adaptApiFeedback(f, 'given'));
+      const feedbackEntries = [...receivedEntries, ...givenEntries];
+      const givenSessionIds = new Set(
+        givenEntries.map((g) => g.sessionId).filter((id): id is string => Boolean(id)),
+      );
+
+      const sessions = cache.sessions.map((s) =>
+        adaptApiSession(s, apiProfile.id, givenSessionIds),
+      );
+
+      const skillTracks = (cache.progress?.tracks ?? []).map(adaptApiProgressTrack);
+
+      const { activities, notifications } = deriveLiveActivitiesAndNotifications({
+        connections: cache.connections,
+        circles,
+        sessions,
+        feedbackEntries,
+        currentUserId: apiProfile.id,
+      });
+
+      setState({
+        profile: adaptedProfile,
+        teachSkills,
+        learnSkills,
+        peers,
+        circles,
+        sessions,
+        skillTracks,
+        activities,
+        feedbackEntries,
+        notifications,
+        sessionsCompletedCount:
+          cache.progress?.metrics.sessionsCompleted ?? apiProfile.sessionsCompleted ?? 0,
+        learningHoursCount: cache.progress?.metrics.totalLearningHours ?? 0,
+        avgPeerRating: cache.progress?.metrics.averagePeerRating ?? apiProfile.averageRating ?? 0,
+        settings: {
+          ...uiPrefs,
+          publicDirectory: adaptedProfile.publicDirectory ?? true,
+        },
+      });
+    },
+    [uiPrefs],
+  );
+
+  // Load real MongoDB workspace data with fault isolation across non-critical modules
   const loadLiveWorkspace = useCallback(
     async (activeUser: ApiStudentProfile, showSpinner = false) => {
       if (showSpinner) setWorkspaceLoading(true);
       setWorkspaceError(null);
       try {
+        // 1. Critical auth/profile resource must load first
+        const profileRes = await profileService.getMe();
+        const apiProfile = profileRes.profile || activeUser;
+        liveCacheRef.current.profile = apiProfile;
+
+        // 2. Non-critical modules load independently so partial failures never block the dashboard
         const [
-          profileRes,
-          skillsRes,
-          studentsRes,
-          matchesRes,
-          connectionsRes,
-          circlesRes,
-          sessionsRes,
-          progressRes,
-          feedbackRes,
-        ] = await Promise.all([
-          profileService.getMe(),
+          skillsSettled,
+          studentsSettled,
+          matchesSettled,
+          connectionsSettled,
+          circlesSettled,
+          sessionsSettled,
+          progressSettled,
+          feedbackSettled,
+        ] = await Promise.allSettled([
           skillService.list(),
           discoveryService.list({ limit: 50 }),
           matchingService.getRecommendations({ limit: 30 }),
@@ -316,65 +443,56 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
           feedbackService.list(),
         ]);
 
-        const apiProfile = profileRes.profile || activeUser;
-        const adaptedProfile = adaptApiProfile(apiProfile);
-
-        const teachSkills = skillsRes.skills
-          .filter((s) => s.type === 'teach')
-          .map(adaptApiSkill);
-        const learnSkills = skillsRes.skills
-          .filter((s) => s.type === 'learn')
-          .map(adaptApiSkill);
-
-        const peers = adaptDiscoveredAndMatchedPeers(
-          studentsRes.students,
-          matchesRes.recommendations,
-          connectionsRes.all,
-          apiProfile.id,
-        );
-
-        const circles = circlesRes.circles.map((c) => adaptApiCircle(c, apiProfile.id));
-
-        const receivedEntries = feedbackRes.received.map((f) => adaptApiFeedback(f, 'received'));
-        const givenEntries = feedbackRes.given.map((f) => adaptApiFeedback(f, 'given'));
-        const feedbackEntries = [...receivedEntries, ...givenEntries];
-        const givenSessionIds = new Set(
-          givenEntries.map((g) => g.sessionId).filter((id): id is string => Boolean(id)),
-        );
-
-        const sessions = sessionsRes.sessions.map((s) =>
-          adaptApiSession(s, apiProfile.id, givenSessionIds),
-        );
-
-        const skillTracks = progressRes.tracks.map(adaptApiProgressTrack);
-
-        const { activities, notifications } = deriveLiveActivitiesAndNotifications({
-          connections: connectionsRes.all,
-          circles,
-          sessions,
-          feedbackEntries,
-          currentUserId: apiProfile.id,
-        });
-
-        setState({
-          profile: adaptedProfile,
-          teachSkills,
-          learnSkills,
-          peers,
-          circles,
-          sessions,
-          skillTracks,
-          activities,
-          feedbackEntries,
-          notifications,
-          sessionsCompletedCount: progressRes.metrics.sessionsCompleted,
-          learningHoursCount: progressRes.metrics.totalLearningHours,
-          avgPeerRating: progressRes.metrics.averagePeerRating,
-          settings: {
-            ...uiPrefs,
-            publicDirectory: adaptedProfile.publicDirectory ?? true,
+        const resolved = resolveWorkspaceSettledModules(
+          {
+            skills: skillsSettled,
+            students: studentsSettled,
+            matches: matchesSettled,
+            connections: connectionsSettled,
+            circles: circlesSettled,
+            sessions: sessionsSettled,
+            progress: progressSettled,
+            feedback: feedbackSettled,
           },
-        });
+          (err) => err instanceof ApiError && err.status === 401,
+          getErrorMessage,
+        );
+
+        // If any endpoint returned 401, AuthContext's unauthorized handler redirects to login
+        if (resolved.unauthorizedDetected) {
+          return;
+        }
+
+        if (resolved.values.skills) {
+          liveCacheRef.current.skills = resolved.values.skills.skills;
+        }
+        if (resolved.values.students) {
+          liveCacheRef.current.students = resolved.values.students.students;
+        }
+        if (resolved.values.matches) {
+          liveCacheRef.current.matches = resolved.values.matches.recommendations;
+        }
+        if (resolved.values.connections) {
+          liveCacheRef.current.connections = resolved.values.connections.all;
+        }
+        if (resolved.values.circles) {
+          liveCacheRef.current.circles = resolved.values.circles.circles;
+        }
+        if (resolved.values.sessions) {
+          liveCacheRef.current.sessions = resolved.values.sessions.sessions;
+        }
+        if (resolved.values.progress) {
+          liveCacheRef.current.progress = resolved.values.progress;
+        }
+        if (resolved.values.feedback) {
+          liveCacheRef.current.feedback = {
+            received: resolved.values.feedback.received,
+            given: resolved.values.feedback.given,
+          };
+        }
+
+        setModuleErrors(resolved.errors);
+        rebuildLiveStateFromCache(apiProfile);
       } catch (err) {
         // 401 responses are already handled globally by AuthContext -> Login redirect
         if (err instanceof ApiError && err.status === 401) {
@@ -382,7 +500,7 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
         }
         const msg = getErrorMessage(
           err,
-          'Unable to load CampusCircle data from the backend API.',
+          'Unable to load your student profile from the CampusCircle API.',
         );
         const title =
           err instanceof ApiError && err.status === 400
@@ -395,8 +513,87 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
         if (showSpinner) setWorkspaceLoading(false);
       }
     },
-    [uiPrefs],
+    [rebuildLiveStateFromCache],
   );
+
+  // Retry a single failed workspace module without reloading or wiping successful sections
+  const retryWorkspaceModule = useCallback(
+    async (moduleKey: WorkspaceModuleKey) => {
+      if (isDemoMode || !user) return;
+      setRetryingModules((prev) => ({ ...prev, [moduleKey]: true }));
+      try {
+        switch (moduleKey) {
+          case 'skills': {
+            const res = await skillService.list();
+            liveCacheRef.current.skills = res.skills;
+            break;
+          }
+          case 'students': {
+            const res = await discoveryService.list({ limit: 50 });
+            liveCacheRef.current.students = res.students;
+            break;
+          }
+          case 'matches': {
+            const res = await matchingService.getRecommendations({ limit: 30 });
+            liveCacheRef.current.matches = res.recommendations;
+            break;
+          }
+          case 'connections': {
+            const res = await connectionService.list();
+            liveCacheRef.current.connections = res.all;
+            break;
+          }
+          case 'circles': {
+            const res = await circleService.list();
+            liveCacheRef.current.circles = res.circles;
+            break;
+          }
+          case 'sessions': {
+            const res = await sessionService.list();
+            liveCacheRef.current.sessions = res.sessions;
+            break;
+          }
+          case 'progress': {
+            const res = await progressService.getSummary();
+            liveCacheRef.current.progress = res;
+            break;
+          }
+          case 'feedback': {
+            const res = await feedbackService.list();
+            liveCacheRef.current.feedback = { received: res.received, given: res.given };
+            break;
+          }
+        }
+
+        setModuleErrors((prev) => {
+          const next = { ...prev };
+          delete next[moduleKey];
+          return next;
+        });
+        rebuildLiveStateFromCache(user);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          return;
+        }
+        setModuleErrors((prev) => ({
+          ...prev,
+          [moduleKey]: getErrorMessage(
+            err,
+            `Could not load ${WORKSPACE_MODULE_LABELS[moduleKey]}.`,
+          ),
+        }));
+      } finally {
+        setRetryingModules((prev) => ({ ...prev, [moduleKey]: false }));
+      }
+    },
+    [isDemoMode, user, rebuildLiveStateFromCache],
+  );
+
+  const retryAllFailedModules = useCallback(async () => {
+    const keys = Object.keys(moduleErrors) as WorkspaceModuleKey[];
+    if (keys.length === 0) return;
+    await Promise.allSettled(keys.map((key) => retryWorkspaceModule(key)));
+  }, [moduleErrors, retryWorkspaceModule]);
 
   // Hydrate workspace when authenticated user or mode changes
   useEffect(() => {
@@ -404,6 +601,8 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
 
     if (isDemoMode) {
       setWorkspaceError(null);
+      setModuleErrors({});
+      setPendingInitialSkills([]);
       setWorkspaceLoading(false);
       setState({
         ...INITIAL_STATE,
@@ -418,6 +617,18 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
         setRoute('app');
       }
     } else {
+      liveCacheRef.current = {
+        profile: null,
+        skills: [],
+        students: [],
+        matches: [],
+        connections: [],
+        circles: [],
+        sessions: [],
+        progress: null,
+        feedback: { received: [], given: [] },
+      };
+      setModuleErrors({});
       setState(createEmptyLiveState(uiPrefs));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -438,6 +649,8 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
 
   // Auth handlers
   const handleLogin = async (email: string, password: string) => {
+    setPendingInitialSkills([]);
+    setModuleErrors({});
     const student = await login(email, password);
     setRoute('app');
     setActiveTab('dashboard');
@@ -445,50 +658,125 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
   };
 
   const handleRegister = async (payload: RegisterPayload) => {
-    const student = await register({
+    const initialSkills = buildInitialRegistrationSkills(
+      payload.initialTeachSkill,
+      payload.initialLearnSkill,
+    );
+
+    // Account + Profile + validated optional starter skills are created via POST /api/auth/register.
+    // Only errors BEFORE account creation reject back to RegisterPage.
+    const authResponse = await register({
       name: payload.name,
       email: payload.email,
       password: payload.password,
       college: payload.university,
       course: payload.major,
       academicYear: payload.year,
+      initialSkills,
     });
 
-    // Optional initial skills entered on registration form
-    const initialSkillCreates: Promise<unknown>[] = [];
-    if (payload.initialTeachSkill.trim()) {
-      initialSkillCreates.push(
-        skillService.create({
-          name: payload.initialTeachSkill.trim(),
-          category: 'Programming',
-          type: 'teach',
-          proficiency: 'Intermediate',
-          description: 'Added during registration.',
-        }),
-      );
-    }
-    if (payload.initialLearnSkill.trim()) {
-      initialSkillCreates.push(
-        skillService.create({
-          name: payload.initialLearnSkill.trim(),
-          category: 'Web Development',
-          type: 'learn',
-          proficiency: 'Beginner',
-          description: 'Added during registration.',
-        }),
-      );
-    }
-    if (initialSkillCreates.length > 0) {
-      await Promise.allSettled(initialSkillCreates);
-    }
+    const failedInitialSkills: PendingInitialSkill[] = (
+      authResponse.initialSkillsResult?.failed ?? []
+    ).map((item) => ({
+      name: item.name,
+      category: item.category,
+      type: item.type,
+      proficiency: item.proficiency,
+      description: item.description,
+      reason: item.reason,
+    }));
 
+    setPendingInitialSkills(failedInitialSkills);
     setRoute('app');
     setActiveTab('dashboard');
-    pushToast('success', 'Student account created', `Welcome to CampusCircle, ${student.name}!`);
-    await loadLiveWorkspace(student, false);
+
+    if (failedInitialSkills.length > 0) {
+      const failedNames = failedInitialSkills.map((s) => `${s.name} (${s.type})`).join(', ');
+      pushToast(
+        'warning',
+        'Account created — starter skill retry needed',
+        `Your account is ready, but these starter skills could not be saved: ${failedNames}.`,
+      );
+    } else {
+      pushToast(
+        'success',
+        'Student account created',
+        `Welcome to CampusCircle, ${authResponse.student.name}!`,
+      );
+    }
+
+    // Never throw back to RegisterPage after the account was already created
+    try {
+      await loadLiveWorkspace(authResponse.student, false);
+    } catch {
+      // Handled internally by loadLiveWorkspace state
+    }
   };
 
+  const handleRetryPendingInitialSkills = useCallback(async () => {
+    if (isDemoMode || pendingInitialSkills.length === 0 || retryingInitialSkills) return;
+    setRetryingInitialSkills(true);
+    try {
+      const outcome = await retryPendingInitialSkills(
+        pendingInitialSkills,
+        (skill) => skillService.create(skill),
+        (err) =>
+          err instanceof ApiError &&
+          (err.status === 409 || err.code === 'DUPLICATE_SKILL' || err.code === 'DUPLICATE_RESOURCE'),
+        getErrorMessage,
+      );
+
+      setPendingInitialSkills(outcome.remaining);
+
+      if (outcome.remaining.length === 0) {
+        pushToast(
+          'success',
+          'Starter skills saved',
+          outcome.alreadyExistedCount > 0 && outcome.savedCount === 0
+            ? 'Your starter skills were already present in your profile.'
+            : 'All pending starter skills are now saved to your profile.',
+        );
+      } else {
+        const stillFailed = outcome.remaining.map((s) => s.name).join(', ');
+        pushToast(
+          'warning',
+          'Some starter skills still need retry',
+          `Still unsaved: ${stillFailed}.`,
+        );
+      }
+
+      if (user) {
+        await Promise.allSettled([
+          retryWorkspaceModule('skills'),
+          retryWorkspaceModule('matches'),
+        ]);
+      }
+    } finally {
+      setRetryingInitialSkills(false);
+    }
+  }, [
+    isDemoMode,
+    pendingInitialSkills,
+    retryingInitialSkills,
+    pushToast,
+    user,
+    retryWorkspaceModule,
+  ]);
+
   const handleDemoSignIn = () => {
+    liveCacheRef.current = {
+      profile: null,
+      skills: [],
+      students: [],
+      matches: [],
+      connections: [],
+      circles: [],
+      sessions: [],
+      progress: null,
+      feedback: { received: [], given: [] },
+    };
+    setModuleErrors({});
+    setPendingInitialSkills([]);
     enterDemoMode();
     setSimulateError(false);
     setRoute('app');
@@ -500,11 +788,35 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
     );
   };
 
-  const handleLogout = async () => {
-    await logout();
+  const handleExitDemoToRoute = (nextRoute: 'login' | 'register') => {
+    exitDemoMode();
     setSelectedCircleId(null);
     setSelectedStudentId(null);
     setSelectedSessionId(null);
+    setModuleErrors({});
+    setPendingInitialSkills([]);
+    setState(createEmptyLiveState(uiPrefs));
+    setRoute(nextRoute);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    liveCacheRef.current = {
+      profile: null,
+      skills: [],
+      students: [],
+      matches: [],
+      connections: [],
+      circles: [],
+      sessions: [],
+      progress: null,
+      feedback: { received: [], given: [] },
+    };
+    setSelectedCircleId(null);
+    setSelectedStudentId(null);
+    setSelectedSessionId(null);
+    setModuleErrors({});
+    setPendingInitialSkills([]);
     setState(createEmptyLiveState(uiPrefs));
     setRoute('landing');
     pushToast('info', 'Signed out', 'Returned to the CampusCircle landing page.');
@@ -1455,20 +1767,14 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
             <div className="flex items-center gap-gutter-xs">
               <button
                 type="button"
-                onClick={() => {
-                  exitDemoMode();
-                  setRoute('login');
-                }}
+                onClick={() => handleExitDemoToRoute('login')}
                 className="px-gutter-sm py-1 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm cursor-pointer"
               >
                 Sign In
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  exitDemoMode();
-                  setRoute('register');
-                }}
+                onClick={() => handleExitDemoToRoute('register')}
                 className="px-gutter-sm py-1 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface font-label text-label-sm cursor-pointer"
               >
                 Create Account
@@ -1502,9 +1808,88 @@ function CampusCircleWorkspace({ onBindSessionExpired }: WorkspaceProps) {
             />
           ) : (
             <>
+              {!isDemoMode && pendingInitialSkills.length > 0 && (
+                <div
+                  role="alert"
+                  className="mb-gutter-lg p-gutter-md rounded-md border border-warning-container bg-warning-container/40 text-on-warning-container flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                >
+                  <div className="flex flex-col gap-1">
+                    <p className="font-title text-title-md">
+                      Your account is ready, but some starter skills could not be saved:
+                    </p>
+                    <ul className="list-disc pl-5 font-body text-body-sm space-y-0.5">
+                      {pendingInitialSkills.map((skill) => (
+                        <li key={`${skill.type}-${skill.name}`}>
+                          <span className="font-semibold">{skill.name}</span> (
+                          {skill.type === 'teach' ? 'Teach' : 'Learn'}): {skill.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="flex items-center gap-gutter-xs shrink-0">
+                    <button
+                      type="button"
+                      disabled={retryingInitialSkills}
+                      onClick={() => void handleRetryPendingInitialSkills()}
+                      className="px-gutter-md py-gutter-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60 cursor-pointer"
+                    >
+                      {retryingInitialSkills ? 'Retrying…' : 'Retry Saving Skills'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingInitialSkills([])}
+                      className="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!isDemoMode && Object.keys(moduleErrors).length > 0 && (
+                <div
+                  role="alert"
+                  className="mb-gutter-lg p-gutter-md rounded-md border border-light-error/30 dark:border-dark-error/30 bg-light-error-container/30 dark:bg-dark-error-container/25 text-light-on-error-container dark:text-dark-on-error-container flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+                >
+                  <div className="flex flex-col gap-1">
+                    <p className="font-title text-title-md">
+                      Some workspace sections could not be loaded. Other sections remain available.
+                    </p>
+                    <div className="flex flex-wrap gap-gutter-xs mt-1">
+                      {(Object.keys(moduleErrors) as WorkspaceModuleKey[]).map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          disabled={Boolean(retryingModules[key])}
+                          onClick={() => void retryWorkspaceModule(key)}
+                          className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded border border-light-error/40 dark:border-dark-error/40 bg-light-surface-container-lowest dark:bg-dark-surface-container font-label text-label-sm text-light-on-surface dark:text-dark-on-surface cursor-pointer disabled:opacity-60"
+                        >
+                          <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
+                            refresh
+                          </span>
+                          {retryingModules[key]
+                            ? `Retrying ${WORKSPACE_MODULE_LABELS[key]}…`
+                            : `Retry ${WORKSPACE_MODULE_LABELS[key]}`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void retryAllFailedModules()}
+                    className="px-gutter-md py-gutter-xs rounded bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error font-label text-label-md shrink-0 cursor-pointer"
+                  >
+                    Retry Failed
+                  </button>
+                </div>
+              )}
+
               {activeTab === 'dashboard' && (
                 <DashboardView
                   state={state}
+                  moduleErrors={moduleErrors}
+                  retryingModules={retryingModules}
+                  onRetryModule={(key) => void retryWorkspaceModule(key)}
                   onNavigateTab={navigateTab}
                   onOpenStudent={(peer) => setSelectedStudentId(peer.id)}
                   onSendRequest={handleSendRequest}

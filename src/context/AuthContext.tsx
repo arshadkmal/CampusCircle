@@ -1,7 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import { ApiError, setAuthToken, setUnauthorizedHandler } from '../services/api';
 import { ApiStudentProfile } from '../services/apiTypes';
-import { authService, RegisterRequest } from '../services/authService';
+import { authService, AuthSessionResponse, RegisterRequest } from '../services/authService';
 
 export type WorkspaceMode = 'live' | 'demo';
 
@@ -11,7 +11,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   authLoading: boolean;
   login: (email: string, password: string) => Promise<ApiStudentProfile>;
-  register: (input: RegisterRequest) => Promise<ApiStudentProfile>;
+  register: (input: RegisterRequest) => Promise<AuthSessionResponse>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<ApiStudentProfile | null>;
   updateAuthUser: (profile: ApiStudentProfile) => void;
@@ -85,7 +85,7 @@ export function AuthProvider({ children, onSessionExpired }: AuthProviderProps) 
     const res = await authService.register(input);
     setMode('live');
     setUser(res.student);
-    return res.student;
+    return res;
   }, []);
 
   const logout = useCallback(async () => {
@@ -98,16 +98,24 @@ export function AuthProvider({ children, onSessionExpired }: AuthProviderProps) 
           setAuthToken(null);
         }
       }
+    } else {
+      setAuthToken(null);
     }
     setUser(null);
     setMode('live');
   }, [mode]);
 
   const enterDemoMode = useCallback(() => {
+    // Isolate Demo Mode from any live user state or in-memory bearer token
+    setAuthToken(null);
+    setUser(null);
     setMode('demo');
   }, []);
 
   const exitDemoMode = useCallback(() => {
+    // Return cleanly to live mode without carrying any demo or stale identity
+    setAuthToken(null);
+    setUser(null);
     setMode('live');
   }, []);
 

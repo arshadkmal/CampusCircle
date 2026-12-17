@@ -341,6 +341,56 @@ export async function getSessionById(sessionId: string, userId: string) {
   return serializeSession(session, profileMap);
 }
 
+/**
+ * Idempotently recalculates and persists each participant's exact sessionsCompleted counter
+ * from completed Session records in MongoDB. Because it writes the exact computed count ($set)
+ * rather than blindly incrementing ($inc), repeated or concurrent executions can never drift
+ * or double-increment student statistics.
+ */
+export async function recalculateParticipantCompletedSessions(
+  participantIds: Array<string | mongoose.Types.ObjectId>,
+): Promise<Map<string, number>> {
+  const uniqueIds = Array.from(new Set(participantIds.map((id) => id.toString())));
+  const countsMap = new Map<string, number>();
+  if (uniqueIds.length === 0) return countsMap;
+
+  const objectIds = uniqueIds.map((id) => new mongoose.Types.ObjectId(id));
+  const aggregated = await SessionModel.aggregate<{ _id: mongoose.Types.ObjectId; count: number }>([
+    {
+      $match: {
+        status: 'completed',
+        participants: { $in: objectIds },
+      },
+    },
+    { $unwind: '$participants' },
+    { $match: { participants: { $in: objectIds } } },
+    {
+      $group: {
+        _id: '$participants',
+        count: { $sum: 1 },
+      },
+    },
+  ]);
+
+  for (const id of uniqueIds) {
+    countsMap.set(id, 0);
+  }
+  for (const row of aggregated) {
+    countsMap.set(row._id.toString(), row.count);
+  }
+
+  await ProfileModel.bulkWrite(
+    uniqueIds.map((id) => ({
+      updateOne: {
+        filter: { user: new mongoose.Types.ObjectId(id) },
+        update: { $set: { sessionsCompleted: countsMap.get(id) ?? 0 } },
+      },
+    })),
+  );
+
+  return countsMap;
+}
+
 export async function updateSessionStatus(
   sessionId: string,
   userId: string,
@@ -365,6 +415,10 @@ export async function updateSessionStatus(
     );
   }
 
+  const previousStatus = existing.status;
+  const previousCompletedAt = existing.progress?.completedAt;
+  const previousCompletionSummary = existing.progress?.completionSummary ?? '';
+
   const updateFields: Record<string, unknown> = { status: nextStatus };
   if (nextStatus === 'completed') {
     updateFields['progress.completedAt'] = new Date();
@@ -373,7 +427,7 @@ export async function updateSessionStatus(
     }
   }
 
-  // Atomic state transition prevents double-incrementing sessionsCompleted under concurrent requests
+  // Atomic state transition prevents double-processing under concurrent completion requests
   const updated = await SessionModel.findOneAndUpdate(
     {
       _id: sessionId,
@@ -393,10 +447,31 @@ export async function updateSessionStatus(
   }
 
   if (nextStatus === 'completed') {
-    await ProfileModel.updateMany(
-      { user: { $in: updated.participants } },
-      { $inc: { sessionsCompleted: 1 } },
-    );
+    try {
+      await recalculateParticipantCompletedSessions(updated.participants);
+    } catch (syncError) {
+      // Compensating rollback so failed profile statistics updates never leave inconsistent state
+      const rollbackSet: Record<string, unknown> = {
+        status: previousStatus,
+        'progress.completionSummary': previousCompletionSummary,
+      };
+      const rollbackUnset: Record<string, 1> = {};
+      if (previousCompletedAt) {
+        rollbackSet['progress.completedAt'] = previousCompletedAt;
+      } else {
+        rollbackUnset['progress.completedAt'] = 1;
+      }
+
+      await SessionModel.updateOne(
+        { _id: updated._id, status: 'completed' },
+        {
+          $set: rollbackSet,
+          ...(Object.keys(rollbackUnset).length > 0 ? { $unset: rollbackUnset } : {}),
+        },
+      ).catch(() => undefined);
+
+      throw syncError;
+    }
   }
 
   return getSessionById(sessionId, userId);

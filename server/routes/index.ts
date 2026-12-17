@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDatabaseStatus } from '../config/database';
+import { env } from '../config/env';
 import { requireDatabase } from '../middleware/database.middleware';
 import authRoutes from './auth.routes';
 import circleRoutes from './circle.routes';
@@ -26,8 +27,8 @@ router.get('/health', (_req, res) => {
       state: db.state,
       configured: db.configured,
       databaseName: db.databaseName,
-      ...(db.error ? { error: db.error } : {}),
-      ...(db.diagnostics ? { diagnostics: db.diagnostics } : {}),
+      ...(!env.isProduction && db.error ? { error: db.error } : {}),
+      ...(!env.isProduction && db.diagnostics ? { diagnostics: db.diagnostics } : {}),
       collections: [
         'Users',
         'Profiles',

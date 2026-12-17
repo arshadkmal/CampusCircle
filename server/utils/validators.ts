@@ -39,6 +39,14 @@ export const availabilitySlotSchema = z.object({
 });
 
 // 1. Auth
+export const initialSkillInputSchema = z.object({
+  name: z.string().trim().min(2, 'Skill name must be at least 2 characters.').max(80),
+  category: z.string().trim().min(2, 'Category is required.').max(60),
+  type: skillTypeEnum,
+  proficiency: proficiencyEnum,
+  description: z.string().trim().max(400).optional().default('Added during registration.'),
+});
+
 export const registerSchema = z.object({
   name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(100),
   email: z.string().trim().email('Enter a valid college email address.').max(160),
@@ -57,6 +65,7 @@ export const registerSchema = z.object({
     .optional()
     .default('')
     .refine(isSafeImageReference, 'Profile image must be a relative path or HTTPS URL.'),
+  initialSkills: z.array(initialSkillInputSchema).max(6).optional().default([]),
 });
 
 export const loginSchema = z.object({

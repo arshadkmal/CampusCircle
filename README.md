@@ -56,6 +56,7 @@ Required variables:
 | `PORT` | Optional (default `3000`) | HTTP server port |
 | `CORS_ORIGIN` | Production | Comma-separated allowlisted frontend origins |
 | `APP_URL` | Optional | Public deployed URL |
+| `SEED_DEMO_PASSWORD` | Only when running `npm run seed` | Explicit strong password (>= 12 chars, upper/lower/number/symbol) for seeded sample student accounts; never hardcoded |
 
 > **Security Note:** In production (`NODE_ENV=production`), the server refuses to start unless `JWT_SECRET` is explicitly set and at least 32 characters long.
 
@@ -67,16 +68,27 @@ Required variables:
 # 1. Install dependencies
 npm install
 
-# 2. (Optional) Seed sample Microtek College data into your configured MongoDB Atlas cluster
-npm run seed
-
-# 3. Start full-stack Express + Vite dev server on http://localhost:3000
+# 2. Start full-stack Express + Vite dev server on http://localhost:3000
 npm run dev
+```
+
+### Optional Database Seeding (`server/scripts/seed.ts`)
+
+Running the seed script populates an **empty** development database with 5 Microtek College sample student accounts (`Users` & `Profiles`), 12 starter `Skills`, 2 `Connections`, 1 active `SkillCircle`, 2 `Sessions`, and 2 `Feedback` records across all 7 collections.
+
+**Built-in Safeguards:**
+- **No hardcoded password:** Requires `SEED_DEMO_PASSWORD` (>= 12 chars with uppercase, lowercase, digit, and symbol). Credentials are never logged.
+- **No accidental overwrites:** Inspects all 7 collections (`users`, `profiles`, `skills`, `connections`, `skillcircles`, `sessions`, `feedback`) and aborts cleanly without modifying anything if any collection already contains records.
+- **Production blocked by default:** Refuses to run when `NODE_ENV=production` unless both `ALLOW_PRODUCTION_SEED=true` and `CONFIRM_PRODUCTION_SEED=I_UNDERSTAND_PRODUCTION_SEED` are explicitly supplied.
+
+```bash
+# Example (development database only, empty DB required):
+SEED_DEMO_PASSWORD="YourStrongSeedPassword123!" npm run seed
 ```
 
 ### Offline Demo Mode vs Live Mode
 - **Live Mode (Default):** Sign in or register a student account. Every screen reads and writes directly to `/api/*` and MongoDB Atlas with zero mock data.
-- **Offline Demo Mode:** Accessible only via explicit **Explore Demo Dashboard** / **Offline Demo Mode** buttons on the Landing or Login pages for UI walkthroughs when MongoDB is unavailable. A banner clearly identifies Demo Mode and changes are never written to MongoDB.
+- **Offline Demo Mode:** Accessible only via explicit **Explore Demo Dashboard** / **Offline Demo Mode** buttons on the Landing or Login pages for UI walkthroughs. Demo mode clears live auth state, displays a clear banner, never touches MongoDB, and clears all sample state immediately when switching back to Sign In or Create Account.
 
 ---
 
@@ -86,11 +98,11 @@ npm run dev
 # TypeScript static check across frontend and backend
 npm run lint
 
-# Run all 23 automated unit, HTTP/API integration, concurrency, security, and 3-account E2E tests
+# Run all 33 automated unit, HTTP/API integration, concurrency, resilience, security, and 3-account E2E tests
 NODE_ENV=test npm test
 ```
 
-The integration test suite runs against a real, isolated in-memory MongoDB engine (`mongodb-memory-server`) and verifies all 10 API modules, including concurrent Skill Circle capacity caps (max 6), atomic session completion, schedule conflict rejection, `HttpOnly` cookie session restore, CSRF enforcement, and the full 3-student Microtek College end-to-end journey.
+The automated test suite runs against a real, isolated in-memory MongoDB engine (`mongodb-memory-server`) and verifies all 10 API modules plus reliability invariants: registration starter-skill persistence and partial-failure recovery, User rollback on Profile failure, dashboard partial-module failure isolation, concurrent feedback duplicate-key handling (`409 DUPLICATE_FEEDBACK`) and parallel rating aggregation, atomic Skill Circle activation and capacity caps (max 6), idempotent session completion with compensating rollback on stats failure, seed script security guards, frontend-to-API student skill/matching adaptation, and Live vs Demo mode isolation.
 
 ---
 

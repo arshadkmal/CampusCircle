@@ -6,6 +6,13 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApiApp } from '../app';
 import { env } from '../config/env';
+import { ProfileModel, SessionModel, SkillModel, UserModel } from '../models';
+import { checkDatabaseEmptyForSeed } from '../scripts/seed';
+import {
+  registerStudent as registerStudentService,
+  saveInitialRegistrationSkills,
+} from '../services/auth.service';
+import { adaptDiscoveredAndMatchedPeers } from '../../src/services/adapters';
 
 let mongoServer: MongoMemoryServer;
 const app = createApiApp();
@@ -888,3 +895,383 @@ test('6. Full 3-Account Multi-User End-to-End Scenario (Microtek College: Studen
   assert.equal(progressB.body.data.metrics.averagePeerRating, 5);
   assert.equal(progressB.body.data.metrics.ratingsCount, 1);
 });
+
+test('7. Registration consistency: validated initialSkills saved cleanly, partial skill failure reported without failing account, and User rollback on Profile failure', async () => {
+  // Valid registration with initialSkills saves Account + Profile + deduplicated starter skills in one request
+  const regRes = await request(app).post('/api/auth/register').send({
+    name: 'Meera Nair',
+    email: 'meera.reg@microtek.edu.in',
+    password: 'StrongPassword123!',
+    college: 'Microtek College',
+    course: 'BCA',
+    academicYear: '2nd Year',
+    initialSkills: [
+      { name: 'C++', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'c++', category: 'Programming', type: 'teach', proficiency: 'Intermediate' },
+      { name: 'React', category: 'Web Development', type: 'learn', proficiency: 'Beginner' },
+    ],
+  });
+  assert.equal(regRes.status, 201);
+  assert.equal(regRes.body.data.initialSkillsResult.created.length, 2);
+  assert.equal(regRes.body.data.initialSkillsResult.failed.length, 0);
+
+  const meeraToken = regRes.body.data.token as string;
+  const meeraId = regRes.body.data.student.id as string;
+  const skillsRes = await request(app)
+    .get('/api/skills')
+    .set('Authorization', `Bearer ${meeraToken}`);
+  assert.equal(skillsRes.status, 200);
+  assert.equal(skillsRes.body.data.skills.length, 2);
+
+  // Partial failure in saveInitialRegistrationSkills reports failed skill explicitly without breaking existing skills
+  const origSkillCreate = SkillModel.create.bind(SkillModel);
+  let failOnce = true;
+  (SkillModel as unknown as { create: typeof SkillModel.create }).create = (async (
+    doc: Parameters<typeof SkillModel.create>[0],
+  ) => {
+    if (failOnce && typeof doc === 'object' && doc !== null && 'name' in doc && doc.name === 'Docker') {
+      failOnce = false;
+      throw new Error('Simulated transient skill write error');
+    }
+    return origSkillCreate(doc);
+  }) as typeof SkillModel.create;
+
+  try {
+    const partial = await saveInitialRegistrationSkills(meeraId, [
+      { name: 'Docker', category: 'Tools', type: 'learn', proficiency: 'Beginner' },
+      { name: 'SQL', category: 'Databases', type: 'teach', proficiency: 'Intermediate' },
+    ]);
+    assert.equal(partial.created.length, 1);
+    assert.equal(partial.created[0].name, 'SQL');
+    assert.equal(partial.failed.length, 1);
+    assert.equal(partial.failed[0].name, 'Docker');
+    assert.match(partial.failed[0].reason, /Simulated transient skill write error/);
+  } finally {
+    (SkillModel as unknown as { create: typeof SkillModel.create }).create = origSkillCreate;
+  }
+
+  // Compensating rollback: if ProfileModel.create fails during registration, no orphaned User remains
+  const origProfileCreate = ProfileModel.create.bind(ProfileModel);
+  (ProfileModel as unknown as { create: typeof ProfileModel.create }).create = (async () => {
+    throw new Error('Simulated profile write failure');
+  }) as typeof ProfileModel.create;
+
+  try {
+    await assert.rejects(
+      () =>
+        registerStudentService({
+          name: 'Orphan Check',
+          email: 'orphan.check@microtek.edu.in',
+          password: 'StrongPassword123!',
+          college: 'Microtek College',
+          course: 'MCA',
+          academicYear: '1st Year',
+        }),
+      /Simulated profile write failure/,
+    );
+    const orphan = await UserModel.findOne({ email: 'orphan.check@microtek.edu.in' });
+    assert.equal(orphan, null, 'User must be rolled back when Profile creation fails');
+  } finally {
+    (ProfileModel as unknown as { create: typeof ProfileModel.create }).create = origProfileCreate;
+  }
+});
+
+test('8. Concurrent feedback submissions: duplicate race returns 409 DUPLICATE_FEEDBACK and parallel distinct ratings aggregate accurately', async () => {
+  const s1 = await registerStudent({ name: 'Target Mentor', email: 'fb.target@microtek.edu.in' });
+  const s2 = await registerStudent({ name: 'Reviewer Two', email: 'fb.r2@microtek.edu.in' });
+  const s3 = await registerStudent({ name: 'Reviewer Three', email: 'fb.r3@microtek.edu.in' });
+  const s4 = await registerStudent({ name: 'Reviewer Four', email: 'fb.r4@microtek.edu.in' });
+
+  // Create open circle and activate via atomic joinPublicSkillCircle (4 confirmed members)
+  const circleRes = await request(app)
+    .post('/api/circles')
+    .set('Authorization', `Bearer ${s1.token}`)
+    .send({
+      title: 'Open Algorithms Circle',
+      targetSkill: 'DSA',
+      learningGoal: 'Solve dynamic programming problems weekly',
+      location: 'Library Room 3',
+      isPrivate: false,
+    });
+  assert.equal(circleRes.status, 201);
+  const circleId = circleRes.body.data.circle.id as string;
+
+  for (const member of [s2, s3, s4]) {
+    const joinRes = await request(app)
+      .post(`/api/circles/${circleId}/join`)
+      .set('Authorization', `Bearer ${member.token}`);
+    assert.equal(joinRes.status, 200);
+  }
+
+  const activeCheck = await request(app)
+    .get(`/api/circles/${circleId}`)
+    .set('Authorization', `Bearer ${s1.token}`);
+  assert.equal(activeCheck.body.data.circle.circleStatus, 'active');
+  assert.equal(activeCheck.body.data.circle.confirmedCount, 4);
+
+  // Schedule & complete a circle session
+  const sessRes = await request(app)
+    .post('/api/sessions')
+    .set('Authorization', `Bearer ${s1.token}`)
+    .send({
+      topic: 'Recursion & Trees Practice',
+      sessionType: 'circle',
+      circleId,
+      scheduledDate: futureDateIso(5),
+      startTime: '14:00',
+      endTime: '15:00',
+      durationHours: 1,
+      location: 'Library Room 3',
+    });
+  assert.equal(sessRes.status, 201);
+  const sessionId = sessRes.body.data.session.id as string;
+
+  const completeRes = await request(app)
+    .patch(`/api/sessions/${sessionId}/status`)
+    .set('Authorization', `Bearer ${s1.token}`)
+    .send({ status: 'completed', completionSummary: 'Finished recursion tree exercises.' });
+  assert.equal(completeRes.status, 200);
+
+  // Concurrent duplicate race from Reviewer Two -> Target Mentor (3 simultaneous identical requests)
+  const dupRace = await Promise.all([
+    request(app)
+      .post('/api/feedback')
+      .set('Authorization', `Bearer ${s2.token}`)
+      .send({
+        sessionId,
+        toUserId: s1.id,
+        rating: 5,
+        comment: 'Clear explanation of recursion base cases and tree traversal.',
+      }),
+    request(app)
+      .post('/api/feedback')
+      .set('Authorization', `Bearer ${s2.token}`)
+      .send({
+        sessionId,
+        toUserId: s1.id,
+        rating: 5,
+        comment: 'Clear explanation of recursion base cases and tree traversal.',
+      }),
+    request(app)
+      .post('/api/feedback')
+      .set('Authorization', `Bearer ${s2.token}`)
+      .send({
+        sessionId,
+        toUserId: s1.id,
+        rating: 5,
+        comment: 'Clear explanation of recursion base cases and tree traversal.',
+      }),
+  ]);
+
+  const createdCount = dupRace.filter((r) => r.status === 201).length;
+  const conflictResults = dupRace.filter((r) => r.status === 409);
+  assert.equal(createdCount, 1, 'Exactly one concurrent duplicate feedback submission may succeed');
+  assert.equal(conflictResults.length, 2, 'Remaining concurrent duplicate submissions must return 409');
+  for (const res of conflictResults) {
+    assert.equal(res.body.error.code, 'DUPLICATE_FEEDBACK');
+  }
+
+  // Parallel distinct submissions from Reviewer Three (4 stars) and Reviewer Four (3 stars)
+  const [fb3, fb4] = await Promise.all([
+    request(app)
+      .post('/api/feedback')
+      .set('Authorization', `Bearer ${s3.token}`)
+      .send({
+        sessionId,
+        toUserId: s1.id,
+        rating: 4,
+        comment: 'Helpful walkthrough of binary tree depth-first traversal.',
+      }),
+    request(app)
+      .post('/api/feedback')
+      .set('Authorization', `Bearer ${s4.token}`)
+      .send({
+        sessionId,
+        toUserId: s1.id,
+        rating: 3,
+        comment: 'Good session overall, would appreciate more practice time.',
+      }),
+  ]);
+  assert.equal(fb3.status, 201);
+  assert.equal(fb4.status, 201);
+
+  // Average of [5, 4, 3] must be 4.0 and ratingsCount must be 3
+  const targetProfile = await ProfileModel.findOne({ user: s1.id });
+  assert.equal(targetProfile?.ratingsCount, 3);
+  assert.equal(targetProfile?.averageRating, 4);
+});
+
+test('9. Session completion consistency: unauthorized blocked, failed stats update rolls back session status cleanly, and seed non-empty guard detects populated DB', async () => {
+  const s1 = await registerStudent({ name: 'Host Student', email: 'sc.s1@microtek.edu.in' });
+  const s2 = await registerStudent({ name: 'Peer Student', email: 'sc.s2@microtek.edu.in' });
+  const outsider = await registerStudent({ name: 'Outsider Student', email: 'sc.out@microtek.edu.in' });
+
+  // Non-empty DB guard detects existing records across collections
+  const dbGuard = await checkDatabaseEmptyForSeed();
+  assert.equal(dbGuard.isEmpty, false);
+  assert.ok(dbGuard.nonEmptyCollections.some((c) => c.collection === 'users' && c.count === 3));
+
+  const connRes = await request(app)
+    .post('/api/connections')
+    .set('Authorization', `Bearer ${s1.token}`)
+    .send({ receiverId: s2.id });
+  const connId = connRes.body.data.connection.id as string;
+  await request(app)
+    .patch(`/api/connections/${connId}/status`)
+    .set('Authorization', `Bearer ${s2.token}`)
+    .send({ status: 'accepted' });
+
+  const sessRes = await request(app)
+    .post('/api/sessions')
+    .set('Authorization', `Bearer ${s1.token}`)
+    .send({
+      topic: 'Database Indexing Session',
+      sessionType: 'connection',
+      connectionId: connId,
+      scheduledDate: futureDateIso(5),
+      startTime: '11:00',
+      endTime: '12:00',
+      durationHours: 1,
+      location: 'Lab 1',
+    });
+  assert.equal(sessRes.status, 201);
+  const sessionId = sessRes.body.data.session.id as string;
+
+  // Unauthorized outsider cannot complete session (403)
+  const unauthComplete = await request(app)
+    .patch(`/api/sessions/${sessionId}/status`)
+    .set('Authorization', `Bearer ${outsider.token}`)
+    .send({ status: 'completed' });
+  assert.equal(unauthComplete.status, 403);
+
+  // Simulate ProfileModel.bulkWrite failure during completion -> session status MUST roll back to 'scheduled'
+  const origBulkWrite = ProfileModel.bulkWrite.bind(ProfileModel);
+  (ProfileModel as unknown as { bulkWrite: typeof ProfileModel.bulkWrite }).bulkWrite = (async () => {
+    throw new Error('Simulated profile stats failure');
+  }) as typeof ProfileModel.bulkWrite;
+
+  try {
+    const failedComplete = await request(app)
+      .patch(`/api/sessions/${sessionId}/status`)
+      .set('Authorization', `Bearer ${s1.token}`)
+      .send({ status: 'completed', completionSummary: 'Should rollback on stats failure' });
+    assert.equal(failedComplete.status, 500);
+
+    const sessionAfterFailure = await SessionModel.findById(sessionId);
+    assert.equal(
+      sessionAfterFailure?.status,
+      'scheduled',
+      'Session status must roll back to scheduled when profile stats update fails',
+    );
+    const p1 = await ProfileModel.findOne({ user: s1.id });
+    assert.equal(p1?.sessionsCompleted, 0);
+  } finally {
+    (ProfileModel as unknown as { bulkWrite: typeof ProfileModel.bulkWrite }).bulkWrite = origBulkWrite;
+  }
+
+  // Now complete normally and verify exact consistency
+  const okComplete = await request(app)
+    .patch(`/api/sessions/${sessionId}/status`)
+    .set('Authorization', `Bearer ${s1.token}`)
+    .send({ status: 'completed', completionSummary: 'Completed cleanly after retry.' });
+  assert.equal(okComplete.status, 200);
+
+  const p1After = await ProfileModel.findOne({ user: s1.id });
+  const p2After = await ProfileModel.findOne({ user: s2.id });
+  assert.equal(p1After?.sessionsCompleted, 1);
+  assert.equal(p2After?.sessionsCompleted, 1);
+});
+
+test('10. Frontend-to-API integration: GET /api/students + GET /api/matches adapt into accurate teach/learn skills, proficiency, real scores, honest empty state, and self-exclusion', async () => {
+  const studentA = await registerStudent({
+    name: 'Student A',
+    email: 'map.a@microtek.edu.in',
+    course: 'BCA',
+    academicYear: '3rd Year',
+  });
+  const studentB = await registerStudent({
+    name: 'Student B',
+    email: 'map.b@microtek.edu.in',
+    course: 'BCA',
+    academicYear: '2nd Year',
+  });
+  const studentEmpty = await registerStudent({
+    name: 'Student NoSkills',
+    email: 'map.empty@microtek.edu.in',
+    course: 'MCA',
+    academicYear: '1st Year',
+  });
+
+  // Student A: teaches Git & GitHub + C++, learns SQL + React
+  await request(app)
+    .post('/api/skills')
+    .set('Authorization', `Bearer ${studentA.token}`)
+    .send({ name: 'Git & GitHub', category: 'Tools', type: 'teach', proficiency: 'Intermediate' });
+  await request(app)
+    .post('/api/skills')
+    .set('Authorization', `Bearer ${studentA.token}`)
+    .send({ name: 'C++', category: 'Programming', type: 'teach', proficiency: 'Intermediate' });
+  await request(app)
+    .post('/api/skills')
+    .set('Authorization', `Bearer ${studentA.token}`)
+    .send({ name: 'SQL', category: 'Databases', type: 'learn', proficiency: 'Beginner' });
+  await request(app)
+    .post('/api/skills')
+    .set('Authorization', `Bearer ${studentA.token}`)
+    .send({ name: 'React', category: 'Frontend', type: 'learn', proficiency: 'Beginner' });
+
+  // Student B: teaches React (Advanced), learns C++ (Beginner)
+  await request(app)
+    .post('/api/skills')
+    .set('Authorization', `Bearer ${studentB.token}`)
+    .send({ name: 'React', category: 'Frontend', type: 'teach', proficiency: 'Advanced' });
+  await request(app)
+    .post('/api/skills')
+    .set('Authorization', `Bearer ${studentB.token}`)
+    .send({ name: 'C++', category: 'Programming', type: 'learn', proficiency: 'Beginner' });
+
+  const [studentsRes, matchesRes, connectionsRes] = await Promise.all([
+    request(app).get('/api/students?limit=50').set('Authorization', `Bearer ${studentA.token}`),
+    request(app).get('/api/matches?limit=30').set('Authorization', `Bearer ${studentA.token}`),
+    request(app).get('/api/connections').set('Authorization', `Bearer ${studentA.token}`),
+  ]);
+
+  assert.equal(studentsRes.status, 200);
+  assert.equal(matchesRes.status, 200);
+  assert.equal(connectionsRes.status, 200);
+
+  // Feed actual API JSON payloads directly into frontend adapter
+  const adaptedPeers = adaptDiscoveredAndMatchedPeers(
+    studentsRes.body.data.students,
+    matchesRes.body.data.recommendations,
+    connectionsRes.body.data.all,
+    studentA.id,
+  );
+
+  // Self must never appear
+  assert.equal(adaptedPeers.some((p) => p.id === studentA.id), false);
+
+  // Student B must be ranked #1 with full teach/learn skills, proficiency, and real non-zero reciprocal score
+  const peerB = adaptedPeers.find((p) => p.id === studentB.id);
+  assert.ok(peerB, 'Student B must be returned');
+  assert.equal(adaptedPeers[0].id, studentB.id);
+  assert.ok(peerB.matchScore > 0, `Expected non-zero match score, got ${peerB.matchScore}`);
+  assert.equal(peerB.isReciprocal, true);
+  assert.deepEqual(
+    peerB.teaches.map((s) => `${s.name}:${s.level}`),
+    ['React:Advanced'],
+  );
+  assert.deepEqual(
+    peerB.wants.map((s) => `${s.name}:${s.level}`),
+    ['C++:Beginner'],
+  );
+
+  // Student with no skills must show honest empty state (no fabricated skills, 0% match)
+  const peerEmpty = adaptedPeers.find((p) => p.id === studentEmpty.id);
+  assert.ok(peerEmpty);
+  assert.equal(peerEmpty.teaches.length, 0);
+  assert.equal(peerEmpty.wants.length, 0);
+  assert.equal(peerEmpty.matchScore, 0);
+  assert.match(peerEmpty.matchExplanation || '', /has not added teaching or learning skills/i);
+});
+

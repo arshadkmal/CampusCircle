@@ -16,6 +16,12 @@ import {
   validateSessionForm,
   validateSkillForm,
 } from './campusLogic';
+import {
+  buildInitialRegistrationSkills,
+  evaluateModeIsolation,
+  resolveWorkspaceSettledModules,
+  retryPendingInitialSkills,
+} from './workspaceResilience';
 
 test('calculateProfileCompletion returns 85% initially and 100% when Friday availability is added', () => {
   const initial = calculateProfileCompletion(
@@ -289,4 +295,96 @@ test('adaptDiscoveredAndMatchedPeers maps full teach/learn skills, proficiency, 
   assert.equal(peers[1].wants.length, 0);
   assert.match(peers[1].matchExplanation || '', /has not added teaching or learning skills/i);
 });
+
+test('resolveWorkspaceSettledModules preserves successful modules on partial failure and isolates 401 expiry', () => {
+  const partialFailure = resolveWorkspaceSettledModules(
+    {
+      skills: { status: 'fulfilled', value: ['React'] },
+      students: { status: 'fulfilled', value: ['Peer A'] },
+      matches: { status: 'fulfilled', value: ['Match A'] },
+      connections: { status: 'fulfilled', value: [] },
+      circles: { status: 'rejected', reason: new Error('Circles timeout') },
+      sessions: { status: 'fulfilled', value: ['Session 1'] },
+      progress: { status: 'fulfilled', value: { sessionsCompleted: 2 } },
+      feedback: { status: 'rejected', reason: new Error('Feedback 503') },
+    },
+    (err) => typeof err === 'object' && err !== null && 'status' in err && (err as { status: number }).status === 401,
+    (err, fallback) => (err instanceof Error ? err.message : fallback),
+  );
+
+  assert.equal(partialFailure.unauthorizedDetected, false);
+  assert.deepEqual(partialFailure.values.skills, ['React']);
+  assert.deepEqual(partialFailure.values.sessions, ['Session 1']);
+  assert.equal(partialFailure.values.circles, undefined, 'Failed module must not receive fabricated data');
+  assert.equal(partialFailure.errors.circles, 'Circles timeout');
+  assert.equal(partialFailure.errors.feedback, 'Feedback 503');
+  assert.deepEqual(partialFailure.failedModules, ['circles', 'feedback']);
+  assert.equal(partialFailure.succeededModules.length, 6);
+
+  const authExpired = resolveWorkspaceSettledModules(
+    {
+      skills: { status: 'rejected', reason: { status: 401, message: 'Token expired' } },
+      students: { status: 'fulfilled', value: [] },
+      matches: { status: 'fulfilled', value: [] },
+      connections: { status: 'fulfilled', value: [] },
+      circles: { status: 'fulfilled', value: [] },
+      sessions: { status: 'fulfilled', value: [] },
+      progress: { status: 'fulfilled', value: null },
+      feedback: { status: 'fulfilled', value: [] },
+    },
+    (err) => typeof err === 'object' && err !== null && 'status' in err && (err as { status: number }).status === 401,
+    (_err, fallback) => fallback,
+  );
+  assert.equal(authExpired.unauthorizedDetected, true);
+});
+
+test('buildInitialRegistrationSkills and retryPendingInitialSkills handle partial failures safely without duplicates', async () => {
+  const built = buildInitialRegistrationSkills(' C++ ', ' React ');
+  assert.equal(built.length, 2);
+  assert.equal(built[0].name, 'C++');
+  assert.equal(built[0].type, 'teach');
+  assert.equal(built[1].name, 'React');
+  assert.equal(built[1].type, 'learn');
+
+  let attempts = 0;
+  const retryOutcome = await retryPendingInitialSkills(
+    [
+      { ...built[0], reason: 'Temporary timeout' },
+      { ...built[1], reason: 'Temporary timeout' },
+      { ...built[0], reason: 'Duplicate entry in retry queue' },
+    ],
+    async (skill) => {
+      attempts += 1;
+      if (skill.name === 'C++') {
+        // Simulate already persisted on server -> 409 DUPLICATE_SKILL must be treated as saved
+        throw { status: 409, code: 'DUPLICATE_SKILL', message: 'Already exists' };
+      }
+      return { id: 'skill-react' };
+    },
+    (err) => typeof err === 'object' && err !== null && (err as { status?: number }).status === 409,
+    (_err, fallback) => fallback,
+  );
+
+  assert.equal(attempts, 2, 'Duplicate queued skill should be deduplicated before calling API');
+  assert.equal(retryOutcome.alreadyExistedCount, 1);
+  assert.equal(retryOutcome.savedCount, 1);
+  assert.equal(retryOutcome.remaining.length, 0);
+});
+
+test('evaluateModeIsolation enforces strict separation between Live MongoDB mode and Offline Demo mode', () => {
+  const demoState = evaluateModeIsolation('demo', true);
+  assert.equal(demoState.shouldUseDemoFixtures, true);
+  assert.equal(demoState.shouldAllowDatabaseMutations, false);
+  assert.equal(demoState.hasLiveUser, false);
+
+  const liveAuthed = evaluateModeIsolation('live', true);
+  assert.equal(liveAuthed.shouldUseDemoFixtures, false);
+  assert.equal(liveAuthed.shouldAllowDatabaseMutations, true);
+  assert.equal(liveAuthed.hasLiveUser, true);
+
+  const liveGuest = evaluateModeIsolation('live', false);
+  assert.equal(liveGuest.shouldUseDemoFixtures, false);
+  assert.equal(liveGuest.shouldAllowDatabaseMutations, false);
+});
+
 

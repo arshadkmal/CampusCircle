@@ -346,7 +346,8 @@ export async function respondToCircleInvitation(
     };
   }
 
-  // Atomic capacity-guarded acceptance: single document lock in MongoDB guarantees <= maxMembers
+  // Single atomic MongoDB pipeline update: marks invitation accepted, adds confirmed member,
+  // enforces capacity (< maxMembers), AND transitions forming -> active at >= minMembers in ONE write.
   const acceptedCircle = await SkillCircleModel.findOneAndUpdate(
     {
       _id: circleId,
@@ -355,20 +356,61 @@ export async function respondToCircleInvitation(
       invitations: { $elemMatch: { user: userObjId, status: 'pending' } },
       $expr: { $lt: [{ $size: '$members' }, '$maxMembers'] },
     },
-    {
-      $set: {
-        'invitations.$.status': 'accepted',
-        'invitations.$.respondedAt': now,
-      },
-      $push: {
-        members: {
-          user: userObjId,
-          role: 'member',
-          joinedAt: now,
+    [
+      {
+        $set: {
+          invitations: {
+            $map: {
+              input: '$invitations',
+              as: 'inv',
+              in: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$$inv.user', userObjId] },
+                      { $eq: ['$$inv.status', 'pending'] },
+                    ],
+                  },
+                  {
+                    $mergeObjects: ['$$inv', { status: 'accepted', respondedAt: now }],
+                  },
+                  '$$inv',
+                ],
+              },
+            },
+          },
+          members: {
+            $concatArrays: [
+              '$members',
+              [
+                {
+                  user: userObjId,
+                  role: 'member',
+                  joinedAt: now,
+                },
+              ],
+            ],
+          },
         },
       },
-    },
-    { returnDocument: 'after' },
+      {
+        $set: {
+          circleStatus: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ['$circleStatus', 'forming'] },
+                  { $gte: [{ $size: '$members' }, '$minMembers'] },
+                ],
+              },
+              'active',
+              '$circleStatus',
+            ],
+          },
+        },
+      },
+    ],
+    { returnDocument: 'after', updatePipeline: true },
   );
 
   if (!acceptedCircle) {
@@ -397,27 +439,13 @@ export async function respondToCircleInvitation(
     throw new AppError(409, 'Could not accept invitation due to concurrent update.', 'CONFLICT');
   }
 
-  // Atomically activate circle once confirmed members reach minMembers (3+)
-  if (
-    acceptedCircle.circleStatus === 'forming' &&
-    acceptedCircle.members.length >= acceptedCircle.minMembers
-  ) {
-    await SkillCircleModel.findOneAndUpdate(
-      {
-        _id: circleId,
-        circleStatus: 'forming',
-        $expr: { $gte: [{ $size: '$members' }, '$minMembers'] },
-      },
-      { $set: { circleStatus: 'active' } },
-    );
-  }
-
   return getSkillCircleDetails(circleId, actingUserId);
 }
 
 /**
  * Concurrency-safe direct join for non-private (open) Skill Circles.
  * Private circles strictly require an explicit invitation.
+ * Performs membership addition, pending invite acceptance, and forming -> active activation atomically.
  */
 export async function joinPublicSkillCircle(circleId: string, actingUserId: string) {
   const userObjId = new mongoose.Types.ObjectId(actingUserId);
@@ -431,16 +459,61 @@ export async function joinPublicSkillCircle(circleId: string, actingUserId: stri
       'members.user': { $ne: userObjId },
       $expr: { $lt: [{ $size: '$members' }, '$maxMembers'] },
     },
-    {
-      $push: {
-        members: {
-          user: userObjId,
-          role: 'member',
-          joinedAt: now,
+    [
+      {
+        $set: {
+          invitations: {
+            $map: {
+              input: '$invitations',
+              as: 'inv',
+              in: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$$inv.user', userObjId] },
+                      { $eq: ['$$inv.status', 'pending'] },
+                    ],
+                  },
+                  {
+                    $mergeObjects: ['$$inv', { status: 'accepted', respondedAt: now }],
+                  },
+                  '$$inv',
+                ],
+              },
+            },
+          },
+          members: {
+            $concatArrays: [
+              '$members',
+              [
+                {
+                  user: userObjId,
+                  role: 'member',
+                  joinedAt: now,
+                },
+              ],
+            ],
+          },
         },
       },
-    },
-    { returnDocument: 'after' },
+      {
+        $set: {
+          circleStatus: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ['$circleStatus', 'forming'] },
+                  { $gte: [{ $size: '$members' }, '$minMembers'] },
+                ],
+              },
+              'active',
+              '$circleStatus',
+            ],
+          },
+        },
+      },
+    ],
+    { returnDocument: 'after', updatePipeline: true },
   );
 
   if (!joinedCircle) {
@@ -467,26 +540,6 @@ export async function joinPublicSkillCircle(circleId: string, actingUserId: stri
       );
     }
     throw new AppError(409, 'Could not join Skill Circle due to concurrent update.', 'CONFLICT');
-  }
-
-  // Mark any pending invitation for this user as accepted as well
-  await SkillCircleModel.updateOne(
-    { _id: circleId, invitations: { $elemMatch: { user: userObjId, status: 'pending' } } },
-    { $set: { 'invitations.$.status': 'accepted', 'invitations.$.respondedAt': now } },
-  );
-
-  if (
-    joinedCircle.circleStatus === 'forming' &&
-    joinedCircle.members.length >= joinedCircle.minMembers
-  ) {
-    await SkillCircleModel.findOneAndUpdate(
-      {
-        _id: circleId,
-        circleStatus: 'forming',
-        $expr: { $gte: [{ $size: '$members' }, '$minMembers'] },
-      },
-      { $set: { circleStatus: 'active' } },
-    );
   }
 
   return getSkillCircleDetails(circleId, actingUserId);

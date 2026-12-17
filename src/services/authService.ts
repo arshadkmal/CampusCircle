@@ -1,6 +1,34 @@
-import { AcademicYear, CourseName } from '../types';
+import { AcademicYear, CourseName, Proficiency } from '../types';
 import { apiClient, setAuthToken } from './api';
 import { ApiStudentProfile } from './apiTypes';
+
+export interface InitialSkillRequest {
+  name: string;
+  category: string;
+  type: 'teach' | 'learn';
+  proficiency: Proficiency;
+  description?: string;
+}
+
+export interface InitialSkillFailure {
+  name: string;
+  category: string;
+  type: 'teach' | 'learn';
+  proficiency: Proficiency;
+  description: string;
+  reason: string;
+}
+
+export interface InitialSkillsRegistrationResult {
+  created: Array<{
+    id: string;
+    name: string;
+    category: string;
+    type: 'teach' | 'learn';
+    proficiency: Proficiency;
+  }>;
+  failed: InitialSkillFailure[];
+}
 
 export interface RegisterRequest {
   name: string;
@@ -11,6 +39,7 @@ export interface RegisterRequest {
   academicYear: AcademicYear;
   bio?: string;
   profileImage?: string;
+  initialSkills?: InitialSkillRequest[];
 }
 
 export interface AuthSessionResponse {
@@ -18,6 +47,7 @@ export interface AuthSessionResponse {
   tokenType: 'Bearer';
   expiresIn: string;
   student: ApiStudentProfile;
+  initialSkillsResult?: InitialSkillsRegistrationResult;
 }
 
 export interface HealthResponse {

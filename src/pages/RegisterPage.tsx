@@ -45,6 +45,14 @@ export function RegisterPage({ onRegister, onGoLogin, onGoLanding }: RegisterPag
       password,
       confirmPassword,
     });
+    const trimmedTeach = initialTeachSkill.trim();
+    const trimmedLearn = initialLearnSkill.trim();
+    if (trimmedTeach && (trimmedTeach.length < 2 || trimmedTeach.length > 80)) {
+      validation.initialTeachSkill = 'Skill name must be between 2 and 80 characters.';
+    }
+    if (trimmedLearn && (trimmedLearn.length < 2 || trimmedLearn.length > 80)) {
+      validation.initialLearnSkill = 'Skill name must be between 2 and 80 characters.';
+    }
     if (Object.keys(validation).length > 0) {
       setErrors(validation);
       return;
@@ -59,8 +67,8 @@ export function RegisterPage({ onRegister, onGoLogin, onGoLanding }: RegisterPag
         major,
         year,
         university: university.trim() || 'Microtek College',
-        initialTeachSkill: initialTeachSkill.trim(),
-        initialLearnSkill: initialLearnSkill.trim(),
+        initialTeachSkill: trimmedTeach,
+        initialLearnSkill: trimmedLearn,
       });
     } catch (err) {
       const message =
@@ -292,6 +300,11 @@ export function RegisterPage({ onRegister, onGoLogin, onGoLanding }: RegisterPag
                   placeholder="e.g., C++, Python"
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
                 />
+                {errors.initialTeachSkill && (
+                  <p role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error mt-1">
+                    {errors.initialTeachSkill}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -309,6 +322,11 @@ export function RegisterPage({ onRegister, onGoLogin, onGoLanding }: RegisterPag
                   placeholder="e.g., React, TypeScript"
                   className="w-full rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface dark:text-dark-on-surface"
                 />
+                {errors.initialLearnSkill && (
+                  <p role="alert" className="font-body text-body-sm text-light-error dark:text-dark-error mt-1">
+                    {errors.initialLearnSkill}
+                  </p>
+                )}
               </div>
             </div>
 

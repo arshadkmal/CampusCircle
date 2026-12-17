@@ -3,9 +3,13 @@ import { EmptyState } from '../components/StateViews';
 import { StudentPeerCard } from '../components/StudentPeerCard';
 import { AppState, LearningSession, NavTab, SkillCircle, StudentPeer } from '../types';
 import { calculateProfileCompletion } from '../utils/campusLogic';
+import { WorkspaceModuleKey } from '../utils/workspaceResilience';
 
 interface DashboardViewProps {
   state: AppState;
+  moduleErrors?: Partial<Record<WorkspaceModuleKey, string>>;
+  retryingModules?: Partial<Record<WorkspaceModuleKey, boolean>>;
+  onRetryModule?: (moduleKey: WorkspaceModuleKey) => void;
   onNavigateTab: (tab: NavTab) => void;
   onOpenStudent: (peer: StudentPeer) => void;
   onSendRequest: (peerId: string) => void;
@@ -15,8 +19,53 @@ interface DashboardViewProps {
   onOpenScheduleModal: (defaultPartner?: string) => void;
 }
 
+function SectionInlineError({
+  message,
+  retrying,
+  onRetry,
+}: {
+  message: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="p-gutter-md rounded border border-light-error/30 dark:border-dark-error/30 bg-light-error-container/30 dark:bg-dark-error-container/20 flex flex-wrap items-center justify-between gap-gutter-sm"
+    >
+      <div className="flex items-start gap-gutter-xs min-w-0">
+        <span
+          className="material-symbols-outlined text-title-md text-light-error dark:text-dark-error shrink-0"
+          aria-hidden="true"
+        >
+          error_outline
+        </span>
+        <p className="font-body text-body-sm text-light-on-error-container dark:text-dark-on-error-container">
+          {message}
+        </p>
+      </div>
+      {onRetry && (
+        <button
+          type="button"
+          disabled={retrying}
+          onClick={onRetry}
+          className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error font-label text-label-sm disabled:opacity-60 cursor-pointer shrink-0"
+        >
+          <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
+            refresh
+          </span>
+          {retrying ? 'Retrying…' : 'Retry'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function DashboardView({
   state,
+  moduleErrors = {},
+  retryingModules = {},
+  onRetryModule,
   onNavigateTab,
   onOpenStudent,
   onSendRequest,
@@ -107,22 +156,30 @@ export function DashboardView({
               Manage
             </button>
           </header>
-          <div className="flex flex-wrap gap-gutter-sm">
-            {state.teachSkills.length === 0 ? (
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                No teaching skills added yet.
-              </p>
-            ) : (
-              state.teachSkills.map((skill) => (
-                <span
-                  key={skill.id}
-                  className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-md"
-                >
-                  {skill.name} · {skill.level}
-                </span>
-              ))
-            )}
-          </div>
+          {moduleErrors.skills ? (
+            <SectionInlineError
+              message={moduleErrors.skills}
+              retrying={retryingModules.skills}
+              onRetry={onRetryModule ? () => onRetryModule('skills') : undefined}
+            />
+          ) : (
+            <div className="flex flex-wrap gap-gutter-sm">
+              {state.teachSkills.length === 0 ? (
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  No teaching skills added yet.
+                </p>
+              ) : (
+                state.teachSkills.map((skill) => (
+                  <span
+                    key={skill.id}
+                    className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-md"
+                  >
+                    {skill.name} · {skill.level}
+                  </span>
+                ))
+              )}
+            </div>
+          )}
         </article>
 
         <article className="bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant rounded-md p-gutter-lg shadow-sm flex flex-col gap-gutter-md h-full">
@@ -146,22 +203,30 @@ export function DashboardView({
               Manage
             </button>
           </header>
-          <div className="flex flex-wrap gap-gutter-sm">
-            {state.learnSkills.length === 0 ? (
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                No learning skills added yet.
-              </p>
-            ) : (
-              state.learnSkills.map((skill) => (
-                <span
-                  key={skill.id}
-                  className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-md"
-                >
-                  {skill.name} · {skill.level}
-                </span>
-              ))
-            )}
-          </div>
+          {moduleErrors.skills ? (
+            <SectionInlineError
+              message={moduleErrors.skills}
+              retrying={retryingModules.skills}
+              onRetry={onRetryModule ? () => onRetryModule('skills') : undefined}
+            />
+          ) : (
+            <div className="flex flex-wrap gap-gutter-sm">
+              {state.learnSkills.length === 0 ? (
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  No learning skills added yet.
+                </p>
+              ) : (
+                state.learnSkills.map((skill) => (
+                  <span
+                    key={skill.id}
+                    className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-md"
+                  >
+                    {skill.name} · {skill.level}
+                  </span>
+                ))
+              )}
+            </div>
+          )}
         </article>
       </section>
 
@@ -185,7 +250,22 @@ export function DashboardView({
           </button>
         </div>
 
-        {recommendedPeers.length === 0 ? (
+        {(moduleErrors.students || moduleErrors.matches) && (
+          <SectionInlineError
+            message={moduleErrors.matches || moduleErrors.students || 'Unable to load student matches.'}
+            retrying={Boolean(retryingModules.matches || retryingModules.students)}
+            onRetry={
+              onRetryModule
+                ? () => {
+                    if (moduleErrors.students) onRetryModule('students');
+                    if (moduleErrors.matches) onRetryModule('matches');
+                  }
+                : undefined
+            }
+          />
+        )}
+
+        {recommendedPeers.length === 0 && !moduleErrors.students && !moduleErrors.matches ? (
           <EmptyState
             icon="person_search"
             title="No peer matches yet"
@@ -193,7 +273,7 @@ export function DashboardView({
             actionLabel="Manage My Skills"
             onAction={() => onNavigateTab('skills')}
           />
-        ) : (
+        ) : recommendedPeers.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
             {recommendedPeers.map((peer) => (
               <StudentPeerCard
@@ -207,7 +287,7 @@ export function DashboardView({
               />
             ))}
           </div>
-        )}
+        ) : null}
       </section>
 
       {/* Active Skill Circles & Upcoming Sessions */}
@@ -228,7 +308,13 @@ export function DashboardView({
           </header>
 
           <div className="flex flex-col gap-gutter-md">
-            {myCircles.length === 0 ? (
+            {moduleErrors.circles ? (
+              <SectionInlineError
+                message={moduleErrors.circles}
+                retrying={retryingModules.circles}
+                onRetry={onRetryModule ? () => onRetryModule('circles') : undefined}
+              />
+            ) : myCircles.length === 0 ? (
               <EmptyState
                 icon="groups"
                 title="No Skill Circles joined yet"
@@ -324,7 +410,13 @@ export function DashboardView({
           </header>
 
           <div className="flex flex-col gap-gutter-md">
-            {upcomingSessions.length === 0 ? (
+            {moduleErrors.sessions ? (
+              <SectionInlineError
+                message={moduleErrors.sessions}
+                retrying={retryingModules.sessions}
+                onRetry={onRetryModule ? () => onRetryModule('sessions') : undefined}
+              />
+            ) : upcomingSessions.length === 0 ? (
               <EmptyState
                 icon="calendar_today"
                 title="No upcoming sessions"
@@ -376,6 +468,14 @@ export function DashboardView({
               Detailed stats
             </button>
           </header>
+
+          {moduleErrors.progress && (
+            <SectionInlineError
+              message={moduleErrors.progress}
+              retrying={retryingModules.progress}
+              onRetry={onRetryModule ? () => onRetryModule('progress') : undefined}
+            />
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md">
             <div className="p-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
